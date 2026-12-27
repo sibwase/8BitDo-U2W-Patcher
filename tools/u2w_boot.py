@@ -72,6 +72,15 @@ HOME_RING_DEFAULT_WORD = (HOME_RING_PWM_PERIOD << 16) | HOME_RING_DEFAULT_DUTY_T
 
 # Authoritative Telink patch section layout shared by patches/build.py and apply_patch_file().
 PATCH_SECTIONS: list[tuple[str, int, int]] = [
+    (".hook_rf_ring_head", 0x052EE, 4),
+    (".hook_rf_stick_send", 0x05372, 4),
+    (".hook_rf_ack", 0x05CAE, 4),
+    (".hook_rf_imu_tx", 0x0E4D6, 4),
+    (".hook_rf_imu_poll", 0x0E58C, 4),
+    (".hook_rf_scan", 0x05794, 4),
+    (".hook_peer_uart_init", 0x0D8EE, 4),
+    (".hook_peer_uart_send", 0x10530, 4),
+    (".hook_peer_uart_rx", 0x05992, 4),
     (".hook_rf_stick_tx", 0x056BE, 4),
     (".hook_profile_leds", 0x057D4, 4),
     (".elite_stack_top", 0x050D4, 4),
@@ -123,6 +132,7 @@ PATCH_SECTIONS: list[tuple[str, int, int]] = [
     (".elite_map_len", 0x1B92C, 4),
     (".elite_map_ptr", 0x1B934, 4),
     (".wired_dinput_desc", 0x1BC8C, 145),
+    (".wired_dinput_rate", 0x1BE3D, 1),
     (".cave_elite", 0x1C75C, 0x300),
     (".cave_tail", 0x286B0, 0x150),
     (".cave_ext", APP_END, TAIL_SIZE),

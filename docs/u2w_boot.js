@@ -49,6 +49,15 @@ export const HOME_RING_DEFAULT_DUTY_TICKS = 10000; // 100% (0x27102710)
 export const HOME_RING_DEFAULT_WORD = ((HOME_RING_PWM_PERIOD << 16) | HOME_RING_DEFAULT_DUTY_TICKS) >>> 0;
 
 export const PATCH_SECTIONS = [
+  [".hook_rf_ring_head", 0x052ee, 4],
+  [".hook_rf_stick_send", 0x05372, 4],
+  [".hook_rf_ack", 0x05cae, 4],
+  [".hook_rf_imu_tx", 0x0e4d6, 4],
+  [".hook_rf_imu_poll", 0x0e58c, 4],
+  [".hook_rf_scan", 0x05794, 4],
+  [".hook_peer_uart_init", 0x0d8ee, 4],
+  [".hook_peer_uart_send", 0x10530, 4],
+  [".hook_peer_uart_rx", 0x05992, 4],
   [".hook_rf_stick_tx", 0x056be, 4],
   [".hook_profile_leds", 0x057d4, 4],
   [".elite_stack_top", 0x050d4, 4],
@@ -100,6 +109,7 @@ export const PATCH_SECTIONS = [
   [".elite_map_len", 0x1b92c, 4],
   [".elite_map_ptr", 0x1b934, 4],
   [".wired_dinput_desc", 0x1bc8c, 145],
+  [".wired_dinput_rate", 0x1be3d, 1],
   [".cave_elite", 0x1c75c, 0x300],
   [".cave_tail", 0x286b0, 0x150],
   [".cave_ext", APP_END, TAIL_SIZE],

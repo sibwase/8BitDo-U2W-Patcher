@@ -365,6 +365,42 @@ uint8_t s2_resolve_phy_update(uint8_t cur_phy, uint8_t central_to_pad, uint8_t p
 #ifdef HOST_TEST
 int s2_rf_stick_may_queue(uint32_t head, uint32_t tail, const volatile uint8_t *ring);
 #endif
+#if defined(HOST_TEST) || defined(SW1_MODE)
+#define S2_RF_COMBO_RAM 24
+/* 2.4G combined stick + IMU packets (rf_combo.c); S2_RF_COMBO_RAM bytes reserved in link.ld. */
+typedef struct {
+    uint8_t imu[12];    /* latest IMU sample */
+    uint8_t cap;        /* dongle accepts combined packets (from its last ACK) */
+    uint8_t fresh;      /* imu[] has not been delivered yet */
+    uint8_t inflight;   /* combined packet sent, no ACK seen yet */
+    uint8_t fails;      /* consecutive unACKed combined packets */
+    uint8_t since;      /* combined packets since the last standalone one; 0 = one is due */
+    uint8_t frames;     /* low byte of the stick frame counter at the last poll check */
+    uint16_t late;      /* ticks the last IMU poll was late; keeps the average rate */
+    uint8_t scanned;    /* low byte of the stick frame counter at the last button/stick scan */
+} rf_combo_state_t;
+void s2_rf_combo_init(void);
+uint32_t s2_rf_imu_poll_due(uint32_t elapsed);
+uint32_t s2_imu_poll_400_due(uint32_t elapsed);
+uint32_t s2_rf_scan_interval(uint32_t elapsed);
+/* UART to the peer MCU (peer_uart.c); 8 B reserved in link.ld. Positions are byte counts modulo 256. */
+typedef struct {
+    uint8_t sent;       /* bytes sent */
+    uint8_t wrap;       /* value of sent at which the peer's receive buffer wraps */
+    uint8_t suspect;    /* position of the message that stopped the stick frames, if they have stopped */
+    uint8_t frames;     /* low byte of the stick frame counter at the last message */
+    uint16_t rx_mark;   /* bytes received when a new stick frame was last seen */
+    uint16_t t_sent;    /* time of the last message, 16 us units */
+} peer_uart_state_t;
+void s2_peer_uart_init_hook(void);
+void s2_peer_uart_frame_end(void);
+void s2_peer_uart_rx(void);
+void s2_peer_uart_send_hook(const uint8_t *msg, uint32_t len);
+int  s2_rf_imu_tx_hook(uint32_t type, const uint8_t *imu, uint32_t len, uint32_t arg);
+void *s2_rf_ring_head_hook(void);
+void s2_rf_stick_send_hook(const uint8_t *data, uint32_t len);
+void s2_rf_ack_hook(uint32_t up);
+#endif
 uint8_t csa2_select_channel(const uint8_t *chn_map, uint16_t counter, uint16_t chan_id);
 
 #endif /* S2_STATE_H */

@@ -50,6 +50,12 @@ jobs:
               patches/u2w/csa2.c patches/u2w/s2_cfg.c patches/u2w/sw1_gatt.c patches/u2w/sw1_proto.c patches/u2w/test_sw1_proto.c -o /tmp/test_sw1_proto
           /tmp/test_sw1_proto
           python3 patches/u2w/test_csa2.py
+          cc -std=gnu99 -Wall -Wextra -Werror -DHOST_TEST \
+              patches/u2w/rf_combo.c patches/u2w_dongle/rf_combo_rx.c patches/u2w/test_rf_combo.c -o /tmp/test_rf_combo
+          /tmp/test_rf_combo
+          cc -std=gnu99 -Wall -Wextra -Werror -DHOST_TEST \
+              patches/u2w/peer_uart.c patches/u2w/test_peer_uart.c -o /tmp/test_peer_uart
+          /tmp/test_peer_uart
           if [ -f patches/u2w/test_home_ring.py ]; then
             python3 patches/u2w/test_home_ring.py
           fi
@@ -94,6 +100,11 @@ jobs:
           wired_pro2_secs = {
               ".hook_usb_setup", ".hook_usb_setup_data", ".hook_usb_ep6_rx", ".hook_usb_ep6_vendor",
           }
+          sw1_rf_secs = {
+              ".hook_rf_ring_head", ".hook_rf_stick_send", ".hook_rf_ack", ".hook_rf_imu_tx",
+              ".hook_rf_imu_poll", ".hook_rf_scan", ".hook_peer_uart_init", ".hook_peer_uart_send",
+              ".hook_peer_uart_rx", ".wired_dinput_rate",
+          }
 
           result = {"commit": commit, "has_home_ring": has_home_ring, "variants": {}}
           out_dir = root / "out"
@@ -115,15 +126,14 @@ jobs:
 
                   sections = [s for s in u2w_boot.PATCH_SECTIONS if s[0] != ".hook_profile_leds"]
                   if variant == "switch1":
-                      sections = [s for s in sections if s[0] not in wired_pro2_secs]
-                      sections = [s for s in sections if s[0] not in (".cave_tail", ".cave_ext")]
+                      sections = [s for s in sections if s[0] not in wired_pro2_secs and s[0] != ".cave_tail"]
                   else:
-                      sections = [s for s in sections if s[0] not in {".hook_usb_str_mfr", ".hook_usb_str_product"}]
+                      sections = [s for s in sections if s[0] not in {".hook_usb_str_mfr", ".hook_usb_str_product"} | sw1_rf_secs]
                   if not xbox_series:
                       sections = [s for s in sections if s[0] != ".elite_map_len"]
 
                   sources = (
-                      ("csa2.c", "s2_cfg.c", "sw1_gatt.c", "sw1_proto.c", "elite.c")
+                      ("csa2.c", "s2_cfg.c", "sw1_gatt.c", "sw1_proto.c", "elite.c", "rf_combo.c", "peer_uart.c")
                       if variant == "switch1"
                       else ("csa2.c", "s2_cfg.c", "s2_gatt.c", "s2_proto.c", "elite.c")
                   )
@@ -152,6 +162,8 @@ jobs:
                   ld_cmd = [
                       ld, "-N", "-T", str(patches / "link.ld"), "--no-check-sections",
                       "--defsym", f"wired_usb_ram_reserve={usb_reserve}",
+                      "--defsym", f"rf_combo_ram_reserve={24 if variant == 'switch1' else 0}",
+                      "--defsym", f"peer_uart_ram_reserve={8 if variant == 'switch1' else 0}",
                       "--defsym", f"elite_hidmap_reserve={hid_reserve}",
                   ]
                   for name, addr in bmod.STOCK_SYMS.items():

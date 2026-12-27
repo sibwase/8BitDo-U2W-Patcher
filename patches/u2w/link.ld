@@ -9,8 +9,11 @@ SECTIONS
     elite_name_ram = elite_map_ram + 124;
     /* switch2 builds (--defsym wired_usb_ram_reserve=32; switch1: 8) also keep RAM below that for the
      * wired Pro Controller 2 state (S2_USB @ 0x847f40). */
+    /* 2.4G combined-packet & peer-UART state (switch1 reserves 24 + 8 B; switch2 reserves 0 + 0). */
+    rf_combo_ram = elite_map_ram - wired_usb_ram_reserve - peer_uart_ram_reserve - rf_combo_ram_reserve;
+    peer_uart_ram = rf_combo_ram + rf_combo_ram_reserve;
     /* --xbox-series: the 198-byte HID map needs its own buffer (elite_hidmap_reserve=200). */
-    elite_hidmap_ram = elite_map_ram - wired_usb_ram_reserve - elite_hidmap_reserve;
+    elite_hidmap_ram = rf_combo_ram - elite_hidmap_reserve;
     .elite_stack_top 0x000000d4 : { LONG(elite_hidmap_ram) }
 
     .cave_elite 0x0001c75c : {
@@ -21,6 +24,17 @@ SECTIONS
         . = ALIGN(4);
         *elite.o(.rodata .rodata.*)
     }
+
+    /* In relocated code: 2.4G scheduler, ACK, scan, and peer UART RX hooks (switch1). */
+    .hook_rf_ring_head 0x000002ee : { *(.hook_rf_ring_head) }
+    .hook_rf_stick_send 0x00000372 : { *(.hook_rf_stick_send) }
+    .hook_rf_ack 0x00000cae : { *(.hook_rf_ack) }
+    .hook_rf_imu_tx 0x0000e4d6 : { *(.hook_rf_imu_tx) }
+    .hook_peer_uart_init 0x0000d8ee : { *(.hook_peer_uart_init) }
+    .hook_peer_uart_send 0x00010530 : { *(.hook_peer_uart_send) }
+    .hook_peer_uart_rx 0x00000992 : { *(.hook_peer_uart_rx) }
+    .hook_rf_imu_poll 0x0000e58c : { *(.hook_rf_imu_poll) }
+    .hook_rf_scan 0x00000794 : { *(.hook_rf_scan) }
 
     /* In relocated code: cap type-5 stick/button RF queue depth so IMU packets aren't starved. */
     . = 0x000006be;
@@ -149,6 +163,8 @@ SECTIONS
     .elite_map_len 0x0001b92c : { KEEP(*(.elite_map_len)) }
     .elite_map_ptr 0x0001b934 : { LONG(elite_hidmap_reserve ? elite_hidmap_ram : elite_map_ram) }
     .wired_dinput_desc 0x0001bc8c : { *(.wired_dinput_desc) }
+    /* Wired D-Input EP4 IN bInterval in the stock configuration descriptor: 4 -> 1 ms (1000 Hz, switch1). */
+    .wired_dinput_rate 0x0001be3d : { *(.wired_dinput_rate) }
 
     /* In-payload zero padding after the peer image and its checksum (0x286b0..0x28800). */
     .cave_tail 0x000286b0 : { *(.cave.tail.data) }

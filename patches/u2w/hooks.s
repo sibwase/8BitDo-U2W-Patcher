@@ -14,6 +14,71 @@ _hook_profile_leds:
 _hook_rf_stick_tx:
     tjl     s2_rf_stick_tx_hook
 
+#ifdef SW1_MODE
+    /* Combined 2.4G stick + IMU packets (rf_combo.c) and peer UART freeze fix (peer_uart.c). */
+    .section .hook_rf_ring_head, "ax"
+    tjl     s2_rf_ring_head_hook
+
+    .section .hook_rf_stick_send, "ax"
+    tjl     s2_rf_stick_send_hook
+
+    .section .hook_rf_ack, "ax"
+    tjl     s2_rf_ack_hook
+
+    .section .hook_rf_imu_tx, "ax"
+    tjl     s2_rf_imu_tx_hook
+
+    .section .hook_peer_uart_init, "ax"
+    tjl     s2_peer_uart_init_hook
+
+    .section .hook_peer_uart_send, "ax"
+    tjl     s2_peer_uart_send_hook
+
+    .section .hook_peer_uart_rx, "ax"
+    tjl     peer_uart_rx_stub
+
+/* Replaces `r3 = 256` at RAM 0x992, in the UART receive interrupt once the new bytes are in the ring and
+ * the interrupt flag is cleared. Stock reloads r0..r2 right after this and keeps nothing in ip. */
+    .section .cave.ext.text, "ax"
+    .align  2
+    .thumb_func
+peer_uart_rx_stub:
+    tpush   {lr}
+    tjl     s2_peer_uart_rx
+    tmov    r3, #128
+    tshftl  r3, r3, #1
+    tpop    {pc}
+
+    .section .hook_rf_scan, "ax"
+    tjl     rf_scan_stub
+
+/* Replaces `r3 = 16000` (1 ms) at RAM 0x794; r0 = ticks since the last scan. r0..r2 stay in use. */
+    .section .cave.ext.text, "ax"
+    .align  2
+    .thumb_func
+rf_scan_stub:
+    tpush   {r0, r1, r2, lr}
+    tjl     s2_rf_scan_interval
+    tadd    r3, r0, #0
+    tpop    {r0, r1, r2, pc}
+
+    .section .hook_rf_imu_poll, "ax"
+    tjl     rf_imu_poll_stub
+
+/* Replaces `r1 = poll interval; cmp r4, r1` at 0xe58c (2.4G only; r4 = ticks since the last IMU poll). */
+    .section .cave.ext.text, "ax"
+    .align  2
+    .thumb_func
+rf_imu_poll_stub:
+    tpush   {r0, r2, r3, lr}
+    tadd    r0, r4, #0
+    tjl     s2_rf_imu_poll_due
+    tadd    r1, r0, #0
+    tpop    {r0, r2, r3}
+    tcmp    r1, #0
+    tpop    {pc}
+#endif
+
     .section .hook_bt_mac_init, "ax"
     .global _hook_bt_mac_init
 _hook_bt_mac_init:

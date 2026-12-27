@@ -363,6 +363,9 @@ void s2_bt_mac_init_hook(uint8_t mac[6], uint8_t len) {
 __attribute__((section(".cave.init")))
 void ble_init_hook(void) {
     stock_ll_init_slave();
+#ifdef SW1_MODE
+    s2_rf_combo_init();     /* 2.4G loop runs briefly when the mode switch is flipped, before reboot */
+#endif
     if (S2_STOCK_BT) return;
 
 #ifdef HOST_TEST
@@ -594,6 +597,9 @@ void s2_ble_app_loop_hook(void) {
 
 /* Hooked at 0xd9ec (replaces `tjl 0xff94` for 2.4G / USB startup). */
 void s2_24g_init_hook(void) {
+#ifdef SW1_MODE
+    s2_rf_combo_init();
+#endif
     stock_24g_init();
     /* Home + B = DInput (1), Home + X = XInput (0), Home + Y = Switch (2), Home = last used. */
     static const uint8_t k24gCols[3] = { 4u, 1u, 2u }; /* B > X > Y precedence */
@@ -624,10 +630,20 @@ void s2_24g_init_hook(void) {
  * Ring state: head=0x8461d4, tail=0x8461d0, slots=0x847034. Returning 0 takes stock's own
  * queue-full path at 0x06c4, which retries with the latest stick/button state. */
 int s2_rf_stick_tx_hook(uint32_t type, const void *buf, uint32_t len, uint32_t arg) {
+#ifdef SW1_MODE
+    extern rf_combo_state_t rf_combo_ram;
+    /* With combined packets IMU data needs no room of its own: let a second stick packet wait. */
+    if (!(rf_combo_ram.cap && REG32(0x008461d4u) - REG32(0x008461d0u) < RF_STICK_QUEUE_LIMIT + 1u) &&
+        !s2_rf_stick_may_queue(REG32(0x008461d4u), REG32(0x008461d0u),
+                               (const volatile uint8_t *)0x00847034u)) {
+        return 0;
+    }
+#else
     if (!s2_rf_stick_may_queue(REG32(0x008461d4u), REG32(0x008461d0u),
                                (const volatile uint8_t *)0x00847034u)) {
         return 0;
     }
+#endif
     return stock_rf_24g_tx(type, buf, len, arg);
 }
 
@@ -643,9 +659,14 @@ int s2_rf_stick_tx_hook(uint32_t type, const void *buf, uint32_t len, uint32_t a
 #endif
 #define S2_WM_TICK()     ((uint16_t)(REG_SYSTEM_TICK >> 10))   /* 15625 Hz, wraps after 4.19 s */
 
+static void s2_usb_ep_bufs(void);
+
 static void s2_wired_set_mode(uint8_t mode) {
     if (mode == USB_MODE_SWITCH) S2_WIRED_BEGIN();
     USB_REGS[3] = mode;
+#ifdef SW1_MODE
+    s2_usb_ep_bufs();   /* hot-plug: stock USB init only runs at boot, so restore the right layout */
+#endif
 }
 
 /* Wired mode choice, once per USB attach (issue #8):
@@ -683,6 +704,13 @@ static void s2_usb_check_vbus(void) {
 }
 
 static void s2_usb_ep_bufs(void) {
+#ifdef SW1_MODE
+    /* Stock USB init packs EP4 @0x50 and EP5 @0x70 (32 B each), so 34 B D-Input and 64 B Switch
+     * IN reports overwrite waiting commands in EP5. Give both 64 B outside XInput; restore stock on XInput. */
+    uint8_t mode = USB_REGS[3];
+    REG8(0x0080012cu) = mode ? 0x00u : 0x50u;
+    REG8(0x0080012du) = mode ? 0x40u : 0x70u;
+#else
     if (USB_REGS[3] == USB_MODE_DINPUT) {
         /* Give EP4 IN (34 B D-Input + 64 B vendor 0x02 reply) and EP5 OUT (0x81) 64 B each. */
         REG8(0x0080012cu) = 0x00u;
@@ -690,12 +718,6 @@ static void s2_usb_ep_bufs(void) {
         return;
     }
     if (USB_REGS[3] != USB_MODE_SWITCH) return;
-#ifdef SW1_MODE
-    /* Stock USB init packs EP4 @0x50 and EP5 @0x70 (32 B each), so 64 B Switch IN reports
-     * overrun into EP5. Give EP4 IN and EP5 OUT 64 B each at the bottom of USB RAM. */
-    REG8(0x0080012cu) = 0x00u;
-    REG8(0x0080012du) = 0x40u;
-#else
     /* Pro 2 uses four 64 B endpoints = all 256 B of USB RAM (stock packs them 32 B apart):
      * EP4 IN (HID) 0x00, EP5 OUT (rumble) 0x40, EP6 OUT (bulk cmd) 0x80, EP3 IN (bulk rsp) 0xc0. */
     REG8(0x0080012bu) = 0xc0u;
@@ -771,11 +793,22 @@ int s2_usb_vbus_hook(int update) {
  * reusing stock's poll timestamp (0x845fa4) and peer-ready flag (0x845f84).
  * 0x846040 != 0 is stock's own 50 ms poller (0xe4dc), so leave it alone. */
 static void s2_usb_imu_poll(void) {
+#ifdef SW1_MODE
+    int dinput = USB_REGS[3] == USB_MODE_DINPUT;
+    uint32_t now = REG_SYSTEM_TICK;
+    uint32_t elapsed = now - REG32(0x00845fa4u);
+    if (USB_REGS[12] && REG8(0x00846040u) == 0u && (dinput || stock_is_non_ble()) &&
+        REG8(0x00845f84u) == 1u && (dinput ? s2_imu_poll_400_due(elapsed) : elapsed > 48000u)) {
+        REG32(0x00845fa4u) = now;
+        stock_uart_request(0x17u, 0, 0u, (const void *)0x0000e4b5u, 0u);
+    }
+#else
     if (USB_REGS[12] && REG8(0x00846040u) == 0u && stock_is_non_ble() && REG8(0x00845f84u) == 1u &&
         (uint32_t)(REG_SYSTEM_TICK - REG32(0x00845fa4u)) > 48000u) {
         REG32(0x00845fa4u) = REG_SYSTEM_TICK;
         stock_uart_request(0x17u, 0, 0u, (const void *)0x0000e4b5u, 0u);
     }
+#endif
 }
 
 #ifdef SW1_MODE
@@ -1103,6 +1136,11 @@ const uint8_t wired_dinput_desc[145] = {
     0xa4,0xb4, 0xa4,0xb4,
     0xc0,
 };
+#ifdef SW1_MODE
+/* EP4 IN bInterval (ms) in the stock D-Input configuration descriptor, at 0x1be3d: stock 4 = 250 Hz. */
+__attribute__((section(".wired_dinput_rate"), used, aligned(1)))
+const uint8_t wired_dinput_rate = 1u;
+#endif
 #endif /* !S2_BOND_DIAGNOSTICS */
 
 #ifdef S2_BOND_DIAGNOSTICS

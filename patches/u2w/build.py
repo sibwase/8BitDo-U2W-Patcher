@@ -26,7 +26,12 @@ from u2w_boot import (  # noqa: E402
 )
 
 RELOCATED_SECTIONS = {
+    ".hook_rf_ring_head": 0x02EE,
+    ".hook_peer_uart_rx": 0x0992,
+    ".hook_rf_stick_send": 0x0372,
+    ".hook_rf_ack": 0x0CAE,
     ".hook_rf_stick_tx": 0x06BE,
+    ".hook_rf_scan": 0x0794,
     ".hook_profile_leds": 0x07D4,
     ".elite_stack_top": 0x00D4,
 }
@@ -34,6 +39,16 @@ RELOCATED_SECTIONS = {
 STOCK_HOOK_BYTES = {
     ".elite_stack_top": "00 80 84 00",
     ".hook_rf_stick_tx": "00 90 4f 9e",  # tjl 0x1360 at RAM 0x06be (flash 0x56be)
+    ".hook_rf_ring_head": "01 90 73 98",  # tjl 0x13d8 at RAM 0x02ee
+    ".hook_rf_stick_send": "00 90 65 9d",  # tjl 0xe40 at RAM 0x0372
+    ".hook_rf_ack": "0f 90 f9 98",  # tjl 0xfea4 at RAM 0x0cae
+    ".hook_rf_imu_tx": "f2 97 43 9f",  # tjl 0x1360 at 0xe4d6
+    ".hook_rf_imu_poll": "0b 09 8c 02",  # r1 = [0xe5bc]; cmp r4, r1 at 0xe58c
+    ".hook_rf_scan": "fa a3 9b f1",  # r3 = 250 << 6 at RAM 0x0794
+    ".hook_peer_uart_init": "02 90 f9 99",  # tjl 0xfce4 at 0xd8ee
+    ".hook_peer_uart_rx": "80 a3 5b f0",  # r3 = 128 << 1 at RAM 0x0992
+    ".hook_peer_uart_send": "ff 97 2c 9c",  # tjl 0xfd8c at 0x10530
+    ".wired_dinput_rate": "04",  # bInterval of `07 05 84 03 40 00 04` at 0x1be37
     ".hook_usb_init": "03 90 89 9c",
     ".hook_usb_poll": "03 90 8a 9c",
     ".hook_usb_vbus": "03 90 27 9a",
@@ -124,7 +139,14 @@ STOCK_SYMS = {
     "stock_usb_out": 0x10EA0,
     "stock_usb_ep4_send": 0x10EF8,
     "stock_uart_request": 0x1045C,
+    "stock_uart_init": 0x0FCE4,
+    "stock_uart_start": 0x0FD84,
     "stock_rf_24g_tx": 0x01360,
+    "stock_rf_ring_head": 0x013D8,
+    "stock_rf_stick_send": 0x00E40,
+    "stock_rf_stick_build": 0x00DE8,
+    "stock_rf_start": 0x00DB0,
+    "stock_rf_set_link": 0x0FEA4,
     "stock_usb_ctrl_send": 0x13640,
     "stock_usb_setup": 0x1386C,
     "stock_usb_ep6_rx": 0x10C04,
@@ -218,19 +240,22 @@ def main() -> int:
     wired_pro2_secs = {
         ".hook_usb_setup", ".hook_usb_setup_data", ".hook_usb_ep6_rx", ".hook_usb_ep6_vendor",
     }
+    sw1_rf_secs = {
+        ".hook_rf_ring_head", ".hook_rf_stick_send", ".hook_rf_ack", ".hook_rf_imu_tx",
+        ".hook_rf_imu_poll", ".hook_rf_scan", ".hook_peer_uart_init", ".hook_peer_uart_send",
+        ".hook_peer_uart_rx", ".wired_dinput_rate",
+    }
     sections = (
-        [s for s in PATCH_SECTIONS if s[0] not in wired_dinput_secs | wired_switch_secs | wired_pro2_secs]
+        [s for s in PATCH_SECTIONS if s[0] not in wired_dinput_secs | wired_switch_secs | wired_pro2_secs | sw1_rf_secs]
         if args.bond_diagnostics
         else [s for s in PATCH_SECTIONS if s[0] != ".hook_profile_leds"]
     )
     if args.variant == "switch1":
-        sections = [s for s in sections if s[0] not in wired_pro2_secs]
-    else:  # Pro Controller 2 descriptors have no string indices: keep the stock string getters
-        sections = [s for s in sections if s[0] not in {".hook_usb_str_mfr", ".hook_usb_str_product"}]
+        sections = [s for s in sections if s[0] not in wired_pro2_secs and s[0] != ".cave_tail"]
+    else:  # Pro Controller 2 descriptors have no string indices; keep switch2 byte-identical (cave full)
+        sections = [s for s in sections if s[0] not in {".hook_usb_str_mfr", ".hook_usb_str_product"} | sw1_rf_secs]
     if not args.xbox_series:  # only the Series map is longer than the stock ATT length
         sections = [s for s in sections if s[0] != ".elite_map_len"]
-    if args.variant == "switch1":  # .cave_tail holds switch2 constants only
-        sections = [s for s in sections if s[0] not in (".cave_tail", ".cave_ext")]
     tc32_bin = find_tc32_bin()
 
     build.mkdir(parents=True, exist_ok=True)
@@ -241,7 +266,7 @@ def main() -> int:
     readelf = str(tc32_bin / "tc32-elf-readelf")
 
     sources = (
-        ("csa2.c", "s2_cfg.c", "sw1_gatt.c", "sw1_proto.c", "elite.c")
+        ("csa2.c", "s2_cfg.c", "sw1_gatt.c", "sw1_proto.c", "elite.c", "rf_combo.c", "peer_uart.c")
         if args.variant == "switch1"
         else ("csa2.c", "s2_cfg.c", "s2_gatt.c", "s2_proto.c", "elite.c")
     )
@@ -270,6 +295,8 @@ def main() -> int:
     usb_reserve = 0 if args.bond_diagnostics else (
         (160 if args.usb_trace else 32) if args.variant == "switch2" else 12)
     ld_cmd += ["--defsym", f"wired_usb_ram_reserve={usb_reserve}"]
+    ld_cmd += ["--defsym", f"rf_combo_ram_reserve={24 if args.variant == 'switch1' else 0}"]
+    ld_cmd += ["--defsym", f"peer_uart_ram_reserve={8 if args.variant == 'switch1' else 0}"]
     # Series HID map RAM buffer (198 B, rounded) below the wired state; the stack starts below it.
     ld_cmd += ["--defsym", f"elite_hidmap_reserve={220 if args.xbox_modern else 200 if args.xbox_series else 0}"]
     for name, addr in STOCK_SYMS.items():
