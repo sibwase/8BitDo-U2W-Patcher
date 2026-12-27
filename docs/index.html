@@ -427,7 +427,7 @@
         <section data-hsec="options" hidden>
           <h4>Firmware Options</h4>
           <ul>
-            <li><b>Switch 2 Pro</b> — native Pro Controller 2 over BLE and wired USB (<code>057e:2069</code>).</li>
+            <li><b>Switch 2 Pro</b> — native Pro Controller 2 over BLE and wired USB (<code>057e:2069</code>), with 333 Hz IMU polling and USB-gated LTK confirmation.</li>
             <li><b>Switch 1 Pro</b> — Pro Controller over BLE HOGP and wired USB (<code>057e:2009</code>) for macOS, Linux, PC, and Switch 1. Exposes a unique MAC-based ASCII serial at SPI <code>0x6000</code> so macOS Game Controllers does not create duplicates on reconnect.</li>
             <li><b>Xbox Series X|S</b> (<code>045e:0b13</code>) — broadest XInput compatibility.</li>
             <li><b>Xbox Elite 2</b> (<code>045e:0b22</code>) — Windows XInput with Steam paddle support.</li>
@@ -476,6 +476,7 @@
           <p>All flashing operations mirror the Python tools in the repository:</p>
           <ul>
             <li><code>python3 tools/flash.py --variant switch1 --xbox elite-legacy --home-ring 100 --execute</code></li>
+            <li><code>python3 tools/u2w_dongle_flash.py --execute</code> — U2W 2.4 GHz dongle (<code>0x6013</code>, v1.06) 125 Hz Switch Pro CLI tool.</li>
             <li><code>python3 tools/u2bt_ctrl_flash.py</code> and <code>python3 tools/u2bt_flash.py</code> — U2BT controller and 2.4 GHz dongle CLI tools.</li>
           </ul>
           <p>Unofficial open-source project under the MIT License. Not affiliated with 8BitDo. No proprietary firmware is hosted or distributed by this site.</p>

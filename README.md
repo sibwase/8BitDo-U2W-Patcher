@@ -10,6 +10,7 @@ Unofficial open-source firmware patcher, live USB tuning, and browser diagnostic
 | Hardware Target | Layout | What Gets Flashed | Tool | Guide |
 | --- | --- | --- | --- | --- |
 | **Ultimate 2 Wireless** (`PID 0x6012`, stock v1.10) | Xbox (A/B/X/Y) | Controller (Telink TLSR8258) | [Web Flasher](https://sibwase.github.io/8BitDo-Ultimate2-Patcher/) / `tools/flash.py` | This README |
+| **Ultimate 2 Wireless** (`PID 0x6013`, stock v1.06) | Xbox (A/B/X/Y) | 2.4G Dongle (Telink) | `tools/u2w_dongle_flash.py` | [U2W 2.4G Dongle](#ultimate-2-wireless-24g-dongle-125-hz-switch-pro) |
 | **Ultimate 2 Bluetooth** (`PID 0x600f`, stock v2.01) | Switch (B/A/Y/X) | Controller (Yichip YC3121-L) | `tools/u2bt_ctrl_flash.py` | [U2BT_CONTROLLER.md](U2BT_CONTROLLER.md) |
 | **Ultimate 2 Bluetooth** (`PID 0x6011`, stock v1.03) | Switch (B/A/Y/X) | 2.4G Dongle (JieLi BR22) | `tools/u2bt_flash.py` | [U2BT_DONGLE.md](U2BT_DONGLE.md) |
 
@@ -17,8 +18,9 @@ Unofficial open-source firmware patcher, live USB tuning, and browser diagnostic
 
 ## Key Features (U2W v1.10)
 
-- **Native Nintendo Switch 2 Pro BLE** (`switch2` default) — CSA #2, 2M PHY, 5 ms polling, pairing with flash bond persistence, Home wake, 6-axis IMU, HD Rumble 2, GL/GR paddles, Capture.
+- **Native Nintendo Switch 2 Pro BLE** (`switch2` default) — CSA #2, 2M PHY, 5 ms polling, USB-only `CONFIRM_LTK` stored-bond shortcut (BLE peers must run `0x15/04`), flash bond persistence, Home wake, 6-axis IMU, HD Rumble 2, GL/GR paddles, Capture.
 - **Optional Switch 1 Pro BLE HOGP** (`--variant switch1`) — BLE (`057e:2009`) for macOS/Linux/PC with a unique MAC-based SPI `0x6000` serial (prevents duplicate entries on macOS Game Controllers) and wired Switch 1 Pro USB.
+- **333 Hz IMU polling & 2.4G RF starvation fix** — lowers Telink `UART cmd 0x17` IMU polling from 7.5 ms (133.3 Hz) to 3.0 ms (333 Hz) across wireless and wired modes (stays below BMI160 400 Hz and ICM-42670-type 800 Hz ODR), and caps queued `type-5` stick/button entries in the 4-slot 2.4G RF TX ring at 2 while always admitting one packet so buttons stay responsive.
 - **4 universal Bluetooth slots** (`Home + Up/Down/Left/Right`) with independent modes, MACs, and bonds — keeps Stock 8BitDo, Xbox, and Switch modes side by side.
 - **Xbox BLE mode** (`--xbox series | elite | elite-legacy`) — native XInput on Windows (`series`/`elite`), independent `P1`–`P4` paddles on Windows/Linux Steam (`elite`) or Apple platforms (`elite-legacy`).
 - **Wired USB Nintendo Switch modes** — hold **`Y`** while plugging in for wired Pro Controller 2 (`switch2`) or Switch 1 Pro (`switch1`) with auto console detection.
@@ -106,6 +108,22 @@ The Ultimate 2 Wireless uses a **Telink TLSR8258** BLE-only SoC (no Bluetooth Cl
 </details>
 
 <details>
+<summary><strong>Ultimate 2 Wireless 2.4G Dongle (125 Hz Switch Pro)</strong></summary>
+
+Raises Switch Pro USB `0x30` report polling on the **2.4G USB receiver** (`2dc8:6013`, stock **v1.06**, Telink) from 62.5 Hz to **125 Hz** (flashes the receiver, not the controller):
+
+```bash
+# Power off the controller so the dongle is in idle 2dc8:6013 mode.
+python3 tools/u2w_dongle_flash.py                     # Dry-run (read-only)
+python3 tools/u2w_dongle_flash.py --execute           # Flash 125 Hz patch (2 sectors)
+python3 tools/u2w_dongle_flash.py --restore --execute # Restore stock v1.06 (62.5 Hz)
+```
+
+Requires **Python 3.10+** and `pip install hidapi`. Refuses to write while an official update is staged or when the installed app is not v1.06 (`--force` overrides only the version check). The bootloader (`0x0000..0x4fff`), stock staging backup (`0x12000..0x1ce00`), and pairing records (`0x1e000..0x1ffff`) are never modified. Unplug and replug the dongle after flashing.
+
+</details>
+
+<details>
 <summary><strong>Optional Full 512 KiB Flash Dump</strong></summary>
 
 ```bash
@@ -132,6 +150,7 @@ for xbox in "-DELITE_SERIES" "-DELITE_SERIES -DELITE_MODERN"; do
 done
 python3 patches/u2w/test_csa2.py
 python3 patches/u2w/test_home_ring.py
+python3 tools/test_u2w_dongle_flash.py
 
 # Regenerate dist/ (requires tc32-elf-gcc + local stock v1.10 image)
 python3 patches/u2w/export_dist.py --base backups/u2w-stock-v1.10.image.bin --variant switch2 --out dist/u2w-v1.10-switch2.patch.json
