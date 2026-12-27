@@ -380,7 +380,7 @@ function syncDongleButtons() {
   $("dongle-card")?.classList.toggle("is-inactive", noHid);
   const connectBtn = $("dongle-connect-btn");
   connectBtn.disabled = state.busy || noHid;
-  connectBtn.className = state.donglePad ? "btn primary" : "btn warn";
+  connectBtn.className = state.donglePad ? "btn secondary" : "btn warn";
   const rfToggle = $("dongle-rf-toggle");
   if (rfToggle) {
     rfToggle.disabled = state.busy || noHid;
@@ -1044,7 +1044,6 @@ function renderDeviceInfo() {
   } else {
     addChip(chips, "Modified app");
   }
-  if (info.hasTail) addChip(chips, ".cave_ext present");
 
   const rows = [
     ["Logical PID", `0x${info.pid.toString(16).padStart(4, "0")}`],
