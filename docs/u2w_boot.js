@@ -49,6 +49,7 @@ export const HOME_RING_DEFAULT_DUTY_TICKS = 10000; // 100% (0x27102710)
 export const HOME_RING_DEFAULT_WORD = ((HOME_RING_PWM_PERIOD << 16) | HOME_RING_DEFAULT_DUTY_TICKS) >>> 0;
 
 export const PATCH_SECTIONS = [
+  [".hook_rf_stick_tx", 0x056be, 4],
   [".hook_profile_leds", 0x057d4, 4],
   [".elite_stack_top", 0x050d4, 4],
   [".cave", CAVE_FLASH_START, CAVE_FLASH_END - CAVE_FLASH_START],
@@ -73,6 +74,7 @@ export const PATCH_SECTIONS = [
   [".hook_start_pairing", 0x0e174, 4],
   [".hook_batt_refresh", 0x0e1d0, 4],
   [".hook_elite_notify", 0x0e460, 4],
+  [".imu_poll_interval", 0x0e5bc, 4],
   [".hook_home_ring_blink_off", 0x0f54a, 12],
   [".hook_home_ring_blink_on", 0x0f566, 16],
   [".hook_home_ring_solid_off", 0x0f5ca, 4],
