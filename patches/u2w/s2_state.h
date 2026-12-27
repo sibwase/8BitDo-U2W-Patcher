@@ -123,12 +123,12 @@ extern s2_state_t g_s2_test_state;
 #endif
 
 /* Switch 1 BLE HOGP ATT value handles (used when compiled with -DSW1_MODE) */
-#define SW1_H_BAT_LVL       0x0011u
-#define SW1_H_IN30          0x001du
-#define SW1_H_IN21          0x0021u
-#define SW1_H_IN3F          0x0025u
-#define SW1_H_OUT01         0x0029u
-#define SW1_H_OUT10         0x002cu
+#define SW1_H_BAT_LVL       0x000fu
+#define SW1_H_IN30          0x001bu
+#define SW1_H_IN21          0x001fu
+#define SW1_H_IN3F          0x0023u
+#define SW1_H_OUT01         0x0027u
+#define SW1_H_OUT10         0x002au
 #define SW1_BODY_LEN        48u
 #define SW1_USB_BODY_LEN    63u   /* Wired USB reports: Report ID + 63 bytes */
 #define SW1_SIMPLE_BODY_LEN 11u

@@ -190,20 +190,20 @@ int main(void) {
     printf("PASS: sizeof(s2_state_t) = %zu bytes (<= 111)\n", sizeof(s2_state_t));
 
     /* 2. Verify Switch 1 HOGP GATT table layout, UUIDs, PnP ID, Report Refs, Advertising */
-    assert(sw1_gatt_table[0].attNum == 0x2du);
+    assert(sw1_gatt_table[0].attNum == 0x2bu);
     assert(sw1_gatt_table[0x01].attNum == 5u);
     assert(sw1_gatt_table[0x06].attNum == 4u);
-    assert(sw1_gatt_table[0x0a].attNum == 5u);
-    assert(sw1_gatt_table[0x0f].attNum == 4u);
-    assert(sw1_gatt_table[0x13].attNum == 27u);
+    assert(sw1_gatt_table[0x0a].attNum == 3u);
+    assert(sw1_gatt_table[0x0d].attNum == 4u);
+    assert(sw1_gatt_table[0x11].attNum == 27u);
     assert(sw1_gatt_table[0x03].attrLen == 14u && memcmp(sw1_gatt_table[0x03].pAttrValue, "Pro Controller", 14) == 0);
     const uint8_t exp_pnp[7] = { 0x02, 0x7e, 0x05, 0x09, 0x20, 0x10, 0x02 };
-    assert(sw1_gatt_table[0x0e].attrLen == 7u && memcmp(sw1_gatt_table[0x0e].pAttrValue, exp_pnp, 7) == 0);
-    assert(sw1_gatt_table[0x1f].pAttrValue[0] == 0x30u && sw1_gatt_table[0x1f].pAttrValue[1] == 0x01u);
-    assert(sw1_gatt_table[0x23].pAttrValue[0] == 0x21u && sw1_gatt_table[0x23].pAttrValue[1] == 0x01u);
-    assert(sw1_gatt_table[0x27].pAttrValue[0] == 0x3fu && sw1_gatt_table[0x27].pAttrValue[1] == 0x01u);
-    assert(sw1_gatt_table[0x2a].pAttrValue[0] == 0x01u && sw1_gatt_table[0x2a].pAttrValue[1] == 0x02u);
-    assert(sw1_gatt_table[0x2d].pAttrValue[0] == 0x10u && sw1_gatt_table[0x2d].pAttrValue[1] == 0x02u);
+    assert(sw1_gatt_table[0x0c].attrLen == 7u && memcmp(sw1_gatt_table[0x0c].pAttrValue, exp_pnp, 7) == 0);
+    assert(sw1_gatt_table[0x1d].pAttrValue[0] == 0x30u && sw1_gatt_table[0x1d].pAttrValue[1] == 0x01u);
+    assert(sw1_gatt_table[0x21].pAttrValue[0] == 0x21u && sw1_gatt_table[0x21].pAttrValue[1] == 0x01u);
+    assert(sw1_gatt_table[0x25].pAttrValue[0] == 0x3fu && sw1_gatt_table[0x25].pAttrValue[1] == 0x01u);
+    assert(sw1_gatt_table[0x28].pAttrValue[0] == 0x01u && sw1_gatt_table[0x28].pAttrValue[1] == 0x02u);
+    assert(sw1_gatt_table[0x2b].pAttrValue[0] == 0x10u && sw1_gatt_table[0x2b].pAttrValue[1] == 0x02u);
     assert(sw1_gatt_table[SW1_H_IN30].attrLen == 48u);
     assert(sw1_gatt_table[SW1_H_IN21].attrLen == 48u);
     assert(sw1_gatt_table[SW1_H_IN3F].attrLen == 11u);
@@ -211,9 +211,9 @@ int main(void) {
     assert(sw1_gatt_table[SW1_H_OUT10].attrLen == 48u);
     assert(sw1_gatt_table[SW1_H_OUT01].w == sw1_out01_write_cb);
     assert(sw1_gatt_table[SW1_H_OUT10].w == sw1_out10_write_cb);
-    assert(sw1_gatt_table[0x1e].pAttrValue != sw1_gatt_table[0x22].pAttrValue);
-    assert(sw1_gatt_table[0x22].pAttrValue != sw1_gatt_table[0x26].pAttrValue);
-    assert(sw1_gatt_table[0x12].pAttrValue != sw1_gatt_table[0x09].pAttrValue);
+    assert(sw1_gatt_table[0x1c].pAttrValue != sw1_gatt_table[0x20].pAttrValue);
+    assert(sw1_gatt_table[0x20].pAttrValue != sw1_gatt_table[0x24].pAttrValue);
+    assert(sw1_gatt_table[0x10].pAttrValue != sw1_gatt_table[0x09].pAttrValue);
     assert(sizeof(sw1_adv_data) == 29u && sw1_adv_data[5] == 0xc4u && sw1_adv_data[6] == 0x03u);
     assert(memcmp(&sw1_adv_data[15], "Pro Controller", 14) == 0);
     assert(sizeof(sw1_scan_rsp) == 16u && memcmp(&sw1_scan_rsp[2], "Pro Controller", 14) == 0);
