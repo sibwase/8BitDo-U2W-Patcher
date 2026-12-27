@@ -1403,3 +1403,130 @@ export function parseMotionReport(reportId, data) {
   }
   return null;
 }
+
+/**
+ * Parse a Nintendo Switch 1 Pro Controller Input Report 0x30 into a standard
+ * Gamepad-API-compatible snapshot for Diagnostics when the browser Gamepad API
+ * does not expose USB 057e:2009 (e.g. 2.4G Switch mode on macOS).
+ */
+export function parseSwitch1InputReport(reportId, data) {
+  let bytes = data;
+  if (reportId === 0 && bytes.length > 0 && bytes[0] === 0x30) {
+    bytes = bytes.subarray(1);
+    reportId = 0x30;
+  }
+  if (reportId !== 0x30 || bytes.length < 11) {
+    return null;
+  }
+  const bR = bytes[2];
+  const bS = bytes[3];
+  const bL = bytes[4];
+  const rawLx = bytes[5] | ((bytes[6] & 0x0f) << 8);
+  const rawLy = (bytes[6] >> 4) | (bytes[7] << 4);
+  const rawRx = bytes[8] | ((bytes[9] & 0x0f) << 8);
+  const rawRy = (bytes[9] >> 4) | (bytes[10] << 4);
+  const norm = (v) => Math.max(-1, Math.min(1, (v - 2048) / 2048));
+  const btn = (pressed) => ({ pressed: Boolean(pressed), value: pressed ? 1 : 0 });
+
+  return {
+    id: "Pro Controller (WebHID 0x30)",
+    index: 90,
+    connected: true,
+    mapping: "standard",
+    vibrationActuator: null,
+    axes: [norm(rawLx), -norm(rawLy), norm(rawRx), -norm(rawRy)],
+    buttons: [
+      btn(bR & 0x04), // 0: A (Switch B bottom)
+      btn(bR & 0x08), // 1: B (Switch A right)
+      btn(bR & 0x01), // 2: X (Switch Y left)
+      btn(bR & 0x02), // 3: Y (Switch X top)
+      btn(bL & 0x40), // 4: LB (Switch L)
+      btn(bR & 0x40), // 5: RB (Switch R)
+      btn(bL & 0x80), // 6: LT (Switch ZL)
+      btn(bR & 0x80), // 7: RT (Switch ZR)
+      btn(bS & 0x01), // 8: View (Minus)
+      btn(bS & 0x02), // 9: Menu (Plus)
+      btn(bS & 0x08), // 10: L3
+      btn(bS & 0x04), // 11: R3
+      btn(bL & 0x02), // 12: Up
+      btn(bL & 0x01), // 13: Down
+      btn(bL & 0x08), // 14: Left
+      btn(bL & 0x04), // 15: Right
+      btn(bS & 0x10), // 16: Home
+    ],
+  };
+}
+
+/**
+ * Build a Nintendo Switch 1 Output Report 0x10 (rumble-only) payload.
+ * `len` should be 48 for BLE or 63 for USB (without leading Report ID byte).
+ */
+export function buildSwitch1RumblePacket(len, leftOn, rightOn, seq = 0) {
+  const pkt = new Uint8Array(Math.max(9, len));
+  pkt[0] = seq & 0x0f;
+  const active = [0x98, 0x80, 0x62, 0x64]; // strong LF+HF rumble; neutral = [0x00, 0x01, 0x40, 0x40]
+  const idle = [0x00, 0x01, 0x40, 0x40];
+  pkt.set(leftOn ? active : idle, 1);
+  pkt.set(rightOn ? active : idle, 5);
+  return pkt;
+}
+
+/**
+ * Decode 8BitDo Ultimate 2 Wireless D-Input Input Report 0x01 into a Gamepad-like snapshot
+ * matching `wired_dinput_desc` (patches/u2w/csa2.c) and `EXTRA_BUTTON_IDX` in app.js.
+ */
+export function parseDInputInputReport(reportId, data) {
+  let bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+  if (reportId === 0 && bytes.length > 0 && bytes[0] === 0x01) {
+    bytes = bytes.subarray(1);
+  } else if (reportId !== 0x01) {
+    return null;
+  }
+  if (bytes.length < 10) return null;
+
+  const hat = bytes[0] & 0x0f;
+  const dUp = hat === 0 || hat === 1 || hat === 7;
+  const dRight = hat === 1 || hat === 2 || hat === 3;
+  const dDown = hat === 3 || hat === 4 || hat === 5;
+  const dLeft = hat === 5 || hat === 6 || hat === 7;
+
+  const normStick = (v) => Math.max(-1, Math.min(1, (v - 127.5) / 127.5));
+  const rtVal = bytes[5] / 255;
+  const ltVal = bytes[6] / 255;
+  const b0 = bytes[7];
+  const b1 = bytes[8];
+  const b2 = bytes[9];
+  const btn = (pressed) => ({ pressed: Boolean(pressed), value: pressed ? 1 : 0 });
+
+  return {
+    id: "8BitDo Stock (WebHID 0x01)",
+    index: 91,
+    connected: true,
+    mapping: "standard",
+    vibrationActuator: null,
+    axes: [normStick(bytes[1]), normStick(bytes[2]), normStick(bytes[3]), normStick(bytes[4])],
+    buttons: [
+      btn(b0 & 0x01), // 0: A
+      btn(b0 & 0x02), // 1: B
+      btn(b0 & 0x08), // 2: X
+      btn(b0 & 0x10), // 3: Y
+      btn(b0 & 0x40), // 4: LB
+      btn(b0 & 0x80), // 5: RB
+      { pressed: Boolean(b1 & 0x01) || ltVal > 0.05, value: ltVal }, // 6: LT
+      { pressed: Boolean(b1 & 0x02) || rtVal > 0.05, value: rtVal }, // 7: RT
+      btn(b1 & 0x04), // 8: View (-)
+      btn(b1 & 0x08), // 9: Menu (+)
+      btn(b1 & 0x20), // 10: L3
+      btn(b1 & 0x40), // 11: R3
+      btn(dUp),       // 12: Up
+      btn(dDown),     // 13: Down
+      btn(dLeft),     // 14: Left
+      btn(dRight),    // 15: Right
+      btn(b1 & 0x10), // 16: Home
+      btn(b2 & 0x02), // 17: R4
+      btn(b0 & 0x04), // 18: PR
+      btn(b2 & 0x01), // 19: L4
+      btn(b0 & 0x20), // 20: PL
+    ],
+  };
+}

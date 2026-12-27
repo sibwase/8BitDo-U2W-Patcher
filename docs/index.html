@@ -8,6 +8,7 @@
   <title>8BitDo Ultimate 2 Patcher — Web Flasher</title>
   <meta name="description" content="Unofficial WebHID firmware patcher, live tuning, backup manager, and diagnostics for the 8BitDo Ultimate 2 Wireless (v1.10 only).">
   <link rel="stylesheet" href="style.css">
+  <script src="boot.js"></script>
 </head>
 <body>
   <header class="topbar">
@@ -35,42 +36,73 @@
     <section class="banner warn" id="nohid-banner" hidden>
       <div>
         <h2>WebHID is not available in this browser</h2>
-        <p>Requires Chromium (Chrome, Edge, Brave, Opera). Offline patching and Diagnostics still work (see <strong>Help</strong>).</p>
+        <p>Requires Chromium (Chrome, Edge, Brave, Opera). Diagnostics still work (see <strong>Help</strong>)</p>
       </div>
     </section>
 
     <div id="panel-firmware" role="tabpanel" aria-labelledby="tab-btn-firmware">
-      <section class="card hero">
+      <section class="card hero" id="fw-hero-card">
         <div class="hero-main">
           <div class="hero-art" id="hero-pad-art" aria-hidden="true"></div>
           <div class="hero-text">
-            <h1 id="fw-title">No controller connected</h1>
-            <p class="muted" id="fw-note">Power off, hold <strong>LB + RB</strong>, and plug in USB to enter boot mode (<code>2dc8:3208</code>).</p>
+            <h1 id="fw-title">Not connected</h1>
+            <p class="muted" id="fw-note">Power off, hold <strong>LB + RB</strong>, and plug in USB to enter boot mode
+              <span class="info-tip" tabindex="0" aria-label="Bootloader USB ID">
+                <span class="info-trigger qmark">?</span>
+                <span class="info-popover" role="tooltip">Bootloader enumerates as USB HID <code>2dc8:3208</code>. Close Steam or 8BitDo software if it cannot open</span>
+              </span>
+            </p>
           </div>
           <div class="actions">
-            <button id="connect-btn" class="btn primary" type="button">Connect Bootloader</button>
+            <button id="connect-btn" class="btn warn" type="button">Connect Bootloader</button>
             <button id="read-btn" class="btn secondary" type="button" disabled>Read Again</button>
           </div>
         </div>
         <div class="chips" id="fw-chips" hidden></div>
       </section>
 
-      <section class="card step-card">
-        <div class="card-head">
-          <h2><span class="step">1</span>Back Up</h2>
-          <span class="pill">Read-only</span>
-        </div>
-        <p class="muted">Save your stock v1.10 image (<code>0x23800</code> B) before flashing.</p>
-        <div class="actions">
-          <button id="backup-btn" class="btn secondary job" type="button">Back Up Stock v1.10</button>
-          <button id="backup-full-btn" class="btn ghost job" type="button">Full 512 KiB Dump</button>
-          <button id="backups-open-btn" class="btn ghost" type="button">Your Backups</button>
-          <span class="pill" id="backup-status" hidden></span>
+      <section class="card step-card" id="backup-card">
+        <div class="br-grid">
+          <div class="br-col">
+            <div class="card-head">
+              <h2><span class="step">1</span>Back Up</h2>
+              <span class="pill">Save copy</span>
+            </div>
+            <p class="muted">Save your stock v1.10 image before flashing
+              <span class="info-tip" tabindex="0" aria-label="Backup details">
+                <span class="info-trigger qmark">?</span>
+                <span class="info-popover" role="tooltip">Standard backup is <code>0x23800</code> B (app image only, no MAC address or Bluetooth keys). Full 512 KiB dump includes private pairing data — never share it</span>
+              </span>
+            </p>
+            <div class="actions">
+              <button id="backup-btn" class="btn warn job" type="button">Back Up</button>
+              <button id="backup-full-btn" class="btn secondary subtle job" type="button">Full 512 KiB Dump</button>
+              <button id="backups-open-btn" class="btn secondary subtle" type="button">Your Backups</button>
+            </div>
+            <input type="file" id="base-file-input" accept=".bin,.dat" hidden>
+          </div>
+
+          <div class="br-col br-col-right">
+            <div class="card-head">
+              <h2>Restore</h2>
+              <span class="pill">Bring back</span>
+            </div>
+            <p class="muted">Restores stock firmware; keeps pairing and slots
+              <span class="info-tip" tabindex="0" aria-label="Restore flash range">
+                <span class="info-trigger qmark">?</span>
+                <span class="info-popover" role="tooltip">Rewrites <code>[0x5000, 0x28800)</code> and erases the extra <code>.cave_ext</code> tail. Persistent settings and pairing sectors (<code>0x2b000</code>/<code>0x2c000</code>) are never touched</span>
+              </span>
+            </p>
+            <div class="actions">
+              <button id="restore-dry-btn" class="btn secondary job" type="button" disabled>Check First</button>
+              <button id="restore-btn" class="btn secondary job" type="button" disabled>Restore</button>
+            </div>
+          </div>
         </div>
       </section>
 
       <div class="fw-grid">
-        <section class="card">
+        <section class="card is-inactive" id="options-card">
           <div class="card-head">
             <h2><span class="step">2</span>Options</h2>
             <span class="pill">Customize</span>
@@ -87,8 +119,13 @@
                 <button type="button" data-value="switch1">Switch 1 Pro</button>
               </div>
               <div class="switch-notes">
-                <small class="muted">Native Pro 2 BLE &amp; USB.</small>
-                <small class="muted">BLE (macOS/Linux/PC) &amp; wired Switch 1.</small>
+                <small class="muted">Native Pro 2 BLE &amp; USB</small>
+                <small class="muted">Pro 1 for PC/macOS/Linux · Switch 1 via USB
+                  <span class="info-tip tip-right" tabindex="0" aria-label="About Switch 1 compatibility">
+                    <span class="info-trigger qmark">?</span>
+                    <span class="info-popover" role="tooltip">Real Switch 1 needs Bluetooth Classic, which this chip lacks. Use wired USB (hold <b>Y</b>) or the 2.4G dongle (<b>Home + Y</b>) for Switch 1 consoles. Bluetooth works on macOS, Linux, and PC</span>
+                  </span>
+                </small>
               </div>
             </div>
 
@@ -103,15 +140,15 @@
                 <button type="button" data-value="elite-legacy">Elite 2 Legacy</button>
               </div>
               <div class="xbox-notes">
-                <small class="muted">Broadest XInput compatibility.</small>
-                <small class="muted">Windows XInput + Steam paddles.</small>
-                <small class="muted">macOS/iOS paddles + Linux Steam.</small>
+                <small class="muted">Broadest XInput compatibility</small>
+                <small class="muted">Windows XInput + Steam paddles</small>
+                <small class="muted">macOS/iOS paddles + Linux Steam</small>
               </div>
             </div>
 
             <div class="opt-group">
               <div class="row-between">
-                <label class="opt-label" for="opt-ring-slider">Home Ring brightness default</label>
+                <label class="opt-label" for="opt-ring-slider">Home Ring brightness</label>
                 <span class="opt-label-right"><span class="opt-diff" id="diff-ring" hidden></span><span class="mono sm" id="opt-ring-label">100% PWM</span></span>
               </div>
               <div class="ring-controls">
@@ -125,24 +162,27 @@
                   <button type="button" class="btn ghost xs" data-ring="stock">Stock GPIO</button>
                 </div>
               </div>
-              <small class="muted">Stock GPIO skips PWM hooks. Override live in Tuning.</small>
+              <small class="muted">Override live in Tuning
+                <span class="info-tip" tabindex="0" aria-label="About PWM and Stock GPIO">
+                  <span class="info-trigger qmark">?</span>
+                  <span class="info-popover" role="tooltip"><b>PWM</b> enables dimmable Home Ring brightness. <b>Stock GPIO</b> omits PWM hooks (keeps factory on/off behavior and disables live dimming in Tuning)</span>
+                </span>
+              </small>
             </div>
           </div>
         </section>
 
-        <section class="card">
+        <section class="card is-inactive" id="review-card">
           <div class="card-head">
             <h2><span class="step">3</span>Review &amp; Install</h2>
-            <span class="pill accent">Flashes device</span>
+            <span class="pill">Flash</span>
           </div>
 
-          <p class="muted sm" id="base-auto-note">Uses your saved stock v1.10 backup (Step 1).</p>
           <div class="changes-box">
             <span class="opt-label" id="changes-heading">Changes</span>
-            <p class="muted sm" id="changes-empty">Connect in Bootloader mode to preview changes.</p>
+            <p class="muted sm" id="changes-empty">Connect in Bootloader mode to preview changes</p>
             <ul class="review-list" id="review-summary" hidden></ul>
           </div>
-          <input type="file" id="base-file-input" accept=".bin,.dat" hidden>
 
           <label class="check-row" for="opt-recover">
             <input type="checkbox" id="opt-recover">
@@ -150,55 +190,54 @@
           </label>
 
           <div class="actions">
-            <button id="dry-run-btn" class="btn secondary job" type="button">Check First (Dry Run)</button>
+            <button id="dry-run-btn" class="btn secondary job" type="button">Check First</button>
             <button id="install-btn" class="btn primary job" type="button">Install Firmware</button>
             <button id="download-patched-btn" class="btn ghost" type="button">Download Patched .bin</button>
           </div>
-          <p class="muted sm safety-note">Sector <code>0x5000</code> is written last. Every modified sector is read back and verified.</p>
+          <p class="muted sm safety-note">Sector <code>0x5000</code> is written last. Every modified sector is read back and verified</p>
         </section>
       </div>
 
-      <section class="card step-card">
-        <div class="card-head">
-            <h2><span class="step">4</span>Restore Stock v1.10</h2>
-            <span class="pill">Reverts to stock</span>
+      <section class="card step-card dongle-card" id="dongle-card">
+        <div class="dongle-grid">
+          <div class="dongle-left">
+            <div class="dongle-art" id="dongle-art" aria-hidden="true"></div>
+            <div class="dongle-card-body">
+              <h2>2.4G Dongle — 125 Hz Switch Pro
+                <span class="info-tip" tabindex="0" aria-label="Dongle details">
+                  <span class="pill pill-tip">Optional · 0x6013 v1.06</span>
+                  <span class="info-popover" role="tooltip">USB receiver <code>2dc8:6013</code> (stock v1.06). Power off the controller so the dongle is idle. Does not flash the controller. Updates only changed sectors in <code>[0x5000, 0xf000)</code>; bootloader, staging backup (<code>0x12000..0x1ce00</code>), and pairing records stay untouched</span>
+                </span>
+              </h2>
+              <p class="muted" id="dongle-note">Raises Switch Pro polling (62.5 → 125 Hz) on the 2.4G receiver</p>
+              <div class="chips" id="dongle-chips" hidden></div>
+            </div>
+          </div>
+          <div class="actions dongle-actions">
+            <button id="dongle-connect-btn" class="btn warn" type="button">Connect Dongle</button>
+            <button id="dongle-install-btn" class="btn secondary" type="button" disabled>Patch</button>
+            <button id="dongle-restore-btn" class="btn secondary" type="button" disabled>Restore</button>
+          </div>
         </div>
-        <p class="muted">Restores <code>[0x5000, 0x28800)</code> and clears <code>.cave_ext</code> tail. Bond &amp; mode sectors (<code>0x2b000</code>/<code>0x2c000</code>) stay untouched.</p>
-        <div class="actions">
-          <button id="restore-dry-btn" class="btn secondary job" type="button">Check First</button>
-          <button id="restore-btn" class="btn danger job" type="button">Restore Stock v1.10</button>
+        <div class="dongle-meta-row">
+          <label class="check-row" for="dongle-force">
+            <input type="checkbox" id="dongle-force">
+            <span>Allow recovery if installed app is not v1.06 (uses verified staging copy)</span>
+          </label>
+          <p class="muted sm safety-note">Only changed sectors are written</p>
         </div>
-      </section>
-
-      <section class="card step-card">
-        <div class="card-head">
-          <h2>2.4G Dongle — 125 Hz Switch Pro</h2>
-          <span class="pill">Optional · 0x6013 v1.06</span>
-        </div>
-        <p class="muted" id="dongle-note">Patches the 2.4G USB receiver (<code>2dc8:6013</code>, stock v1.06) from 62.5 Hz to 125 Hz Switch Pro polling. Power off the controller so the dongle is idle. Does not flash the controller.</p>
-        <div class="chips" id="dongle-chips" hidden></div>
-        <label class="check-row" for="dongle-force">
-          <input type="checkbox" id="dongle-force">
-          <span>Allow recovery if installed app is not v1.06 (uses verified staging copy)</span>
-        </label>
-        <div class="actions">
-          <button id="dongle-connect-btn" class="btn secondary" type="button">Connect Dongle</button>
-          <button id="dongle-install-btn" class="btn primary" type="button" disabled>Install 125 Hz Patch</button>
-          <button id="dongle-restore-btn" class="btn ghost" type="button" disabled>Restore Stock (62.5 Hz)</button>
-        </div>
-        <p class="muted sm safety-note">Updates only changed sectors in <code>[0x5000, 0xf000)</code>. Bootloader, staging backup (<code>0x12000..0x1ce00</code>), and pairing records stay untouched.</p>
       </section>
     </div>
 
     <div id="panel-tuning" role="tabpanel" aria-labelledby="tab-btn-tuning" hidden>
-      <section class="card hero">
+      <section class="card hero" id="tune-hero-card">
         <div class="hero-main">
           <div class="hero-text">
-            <h1 id="tune-title">Live Tuning (USB D-Input)</h1>
-            <p class="muted" id="tune-note">Requires updated custom firmware. Hold <strong>B</strong> and plug in USB (D-Input), then click <strong>Connect Controller</strong>.</p>
+            <h1 id="tune-title">Live Tuning</h1>
+            <p class="muted" id="tune-note">Requires custom firmware. Connect in D-Input mode (hold <strong>B</strong> + USB), then click <strong>Connect Controller</strong></p>
           </div>
           <div class="actions">
-            <button id="tune-connect-btn" class="btn primary" type="button">Connect Controller</button>
+            <button id="tune-connect-btn" class="btn warn" type="button">Connect Controller</button>
             <button id="tune-refresh-btn" class="btn secondary" type="button" disabled>Refresh</button>
           </div>
         </div>
@@ -206,10 +245,10 @@
       </section>
 
       <div class="fw-grid">
-        <section class="card">
+        <section class="card is-inactive" id="tune-ring-card">
           <div class="card-head">
             <h2>Home Ring Brightness</h2>
-            <span class="pill accent" id="tune-mode-pill">Preview only</span>
+            <span class="pill" id="tune-mode-pill">Preview only</span>
           </div>
           <div class="ring-preview-row">
             <div class="ring-orb" id="ring-orb" aria-hidden="true"></div>
@@ -219,17 +258,22 @@
                 <span class="mono sm" id="tune-ring-label">100% PWM</span>
               </div>
               <div class="ring-controls">
-                <input id="tune-ring-slider" type="range" min="0" max="100" step="1" value="100">
+                <input id="tune-ring-slider" type="range" min="0" max="100" step="1" value="100" disabled>
                 <div class="presets" id="tune-ring-presets">
-                  <button type="button" class="btn ghost xs" data-ring="0">Off</button>
-                  <button type="button" class="btn ghost xs" data-ring="1">1%</button>
-                  <button type="button" class="btn ghost xs" data-ring="5">5%</button>
-                  <button type="button" class="btn ghost xs" data-ring="25">25%</button>
-                  <button type="button" class="btn ghost xs" data-ring="50">50%</button>
-                  <button type="button" class="btn ghost xs on" data-ring="100">100%</button>
+                  <button type="button" class="btn ghost xs" data-ring="0" disabled>Off</button>
+                  <button type="button" class="btn ghost xs" data-ring="1" disabled>1%</button>
+                  <button type="button" class="btn ghost xs" data-ring="5" disabled>5%</button>
+                  <button type="button" class="btn ghost xs" data-ring="25" disabled>25%</button>
+                  <button type="button" class="btn ghost xs" data-ring="50" disabled>50%</button>
+                  <button type="button" class="btn ghost xs on" data-ring="100" disabled>100%</button>
                 </div>
               </div>
-              <small class="muted" id="tune-save-state">Dragging previews live in RAM. Save persists in <code>S2BD</code> across reboots.</small>
+              <small class="muted" id="tune-save-state">Dragging previews live. Save stores it on the controller across reboots
+                <span class="info-tip" tabindex="0" aria-label="About live preview and saving">
+                  <span class="info-trigger qmark">?</span>
+                  <span class="info-popover" role="tooltip">Moving the slider updates RAM only (zero flash wear). Clicking <b>Save to Controller</b> writes to persistent controller settings (shared across USB, 2.4 GHz, and Bluetooth)</span>
+                </span>
+              </small>
             </div>
           </div>
           <div class="actions tune-actions">
@@ -239,10 +283,10 @@
           </div>
         </section>
 
-        <section class="card">
+        <section class="card is-inactive" id="tune-rumble-card">
           <div class="card-head">
             <h2>Rumble Strength</h2>
-            <span class="pill accent" id="tune-rumble-pill">Preview only</span>
+            <span class="pill" id="tune-rumble-pill">Preview only</span>
           </div>
           <div class="opt-stack">
             <div class="opt-group">
@@ -251,16 +295,21 @@
                 <span class="mono sm" id="tune-rumble-label">100%</span>
               </div>
               <div class="ring-controls">
-                <input id="tune-rumble-slider" type="range" min="0" max="100" step="2" value="100">
+                <input id="tune-rumble-slider" type="range" min="0" max="100" step="2" value="100" disabled>
                 <div class="presets" id="tune-rumble-presets">
-                  <button type="button" class="btn ghost xs" data-rumble="0">Off</button>
-                  <button type="button" class="btn ghost xs" data-rumble="26">25%</button>
-                  <button type="button" class="btn ghost xs" data-rumble="50">50%</button>
-                  <button type="button" class="btn ghost xs" data-rumble="76">75%</button>
-                  <button type="button" class="btn ghost xs on" data-rumble="100">100%</button>
+                  <button type="button" class="btn ghost xs" data-rumble="0" disabled>Off</button>
+                  <button type="button" class="btn ghost xs" data-rumble="26" disabled>25%</button>
+                  <button type="button" class="btn ghost xs" data-rumble="50" disabled>50%</button>
+                  <button type="button" class="btn ghost xs" data-rumble="76" disabled>75%</button>
+                  <button type="button" class="btn ghost xs on" data-rumble="100" disabled>100%</button>
                 </div>
               </div>
-              <small class="muted" id="tune-rumble-state">Scales Switch 1/2, Xbox &amp; D-Input (2% steps). Saved in <code>S2BD</code>.</small>
+              <small class="muted" id="tune-rumble-state">Scales Switch 1/2, Xbox &amp; D-Input rumble in 2% steps
+                <span class="info-tip" tabindex="0" aria-label="About rumble scaling">
+                  <span class="info-trigger qmark">?</span>
+                  <span class="info-popover" role="tooltip">Save stores your preferred strength in persistent controller settings across reboots. Stock XInput and 2.4 GHz firmware rumble are not scaled yet</span>
+                </span>
+              </small>
             </div>
           </div>
           <div class="actions tune-actions">
@@ -270,7 +319,7 @@
           </div>
         </section>
 
-        <p class="muted sm span-2 planned-note">Planned: stick/trigger dead zones, Home hold power-off time, stock XInput/2.4G rumble scaling, U2BT WebHID tabs.</p>
+        <p class="muted sm span-2 planned-note">Planned: stick/trigger dead zones, Home hold power-off time, stock XInput/2.4G rumble scaling, U2BT WebHID tabs</p>
       </div>
     </div>
 
@@ -300,7 +349,7 @@
             </div>
             <button id="circ-reset-btn" class="btn ghost xs" type="button">Reset</button>
           </div>
-          <p class="muted sm">Check outer circularity and resting center drift/noise.</p>
+          <p class="muted sm">Check outer circularity and resting center drift/noise</p>
           <div class="circ-grid">
             <div class="circ-box">
               <canvas id="circ-left" width="188" height="188"></canvas>
@@ -329,7 +378,7 @@
             <h2>Motion (Gyroscope &amp; Accelerometer)</h2>
             <span class="pill" id="motion-source-pill">Disconnected</span>
           </div>
-          <p class="muted sm">WebHID IMU: <strong>Stock / D-Input</strong> (<code>0x01</code>), <strong>Switch 1</strong> (<code>0x30</code>, auto-enabled), <strong>Switch 2</strong> (<code>0x05</code>/<code>0x09</code>). <em>Xbox modes transmit no IMU.</em></p>
+          <p class="muted sm">WebHID IMU: <strong>Stock / D-Input</strong> (<code>0x01</code>), <strong>Switch 1</strong> (<code>0x30</code>, auto-enabled), <strong>Switch 2</strong> (<code>0x05</code>/<code>0x09</code>). <em>Xbox modes transmit no IMU</em></p>
           <div class="actions">
             <button id="motion-connect-btn" class="btn secondary sm" type="button">Connect Motion Sensor</button>
             <button id="motion-disconnect-btn" class="btn ghost sm" type="button" disabled>Disconnect</button>
@@ -349,7 +398,10 @@
             </div>
           </div>
           <div class="motion-raw">
-            <span class="muted sm" id="motion-meta">No sensor packets received yet.</span>
+            <div class="motion-meta-row">
+              <span class="muted sm" id="motion-meta">No sensor packets received yet.</span>
+              <span class="mono sm motion-rate" id="motion-rate" hidden></span>
+            </div>
             <code id="motion-hex">—</code>
           </div>
         </section>
@@ -363,7 +415,7 @@
 
         <section class="card">
           <h2>Problem Report</h2>
-          <p class="muted sm">Sanitized summary (PID, hashes, active mode, recent log). No MAC, pairing keys, or backup bytes.</p>
+          <p class="muted sm">Sanitized summary (PID, hashes, active mode, recent log). No MAC, pairing keys, or backup bytes</p>
           <button id="report-open-btn" class="btn secondary" type="button">Create Problem Report</button>
         </section>
       </div>
@@ -380,7 +432,7 @@
     <div id="log-panel" class="log-panel" hidden>
       <div class="log-panel-head">
         <span class="muted sm">Activity log</span>
-        <button id="log-copy-btn" class="btn ghost xs" type="button" hidden>Copy Log</button>
+        <button id="log-copy-btn" class="btn ghost xs" type="button" hidden>Copy</button>
       </div>
       <pre id="log-output">No activity yet. Connect the controller or run a check to see log messages.</pre>
     </div>
@@ -436,8 +488,8 @@
             <li>Unplug USB and hold <b>Home</b> until the LEDs turn off.</li>
             <li>Hold <b>LB + RB</b> and plug in USB. The controller enters bootloader mode (<code>2dc8:3208</code>).</li>
             <li>Click <b>Connect Bootloader</b> and confirm PID <code>0x6012</code> and bootloader check pass.</li>
-            <li>Save a copy with <b>Back Up Stock v1.10</b> (first time only — if you already have a backup, skip to Step 2 &amp; 3).</li>
-            <li>Choose your options, run <b>Check First (Dry Run)</b>, then click <b>Install Firmware</b>.</li>
+            <li>Save a copy with <b>Back Up</b> (first time only — if you already have a backup, skip to Step 2 &amp; 3).</li>
+            <li>Choose your options, run <b>Check First</b>, then click <b>Install Firmware</b>.</li>
             <li>Unplug USB and power-cycle the controller.</li>
           </ol>
           <p>Without WebHID, you can still download a patched image offline (using a local stock <code>.bin</code>/<code>.dat</code>), run <code>tools/flash.py</code>, or use the Gamepad API checks in <b>Diagnostics</b>.</p>
@@ -447,7 +499,7 @@
           <h4>Firmware Options</h4>
           <ul>
             <li><b>Switch 2 Pro</b> — native Pro Controller 2 over BLE and wired USB (<code>057e:2069</code>), with 333 Hz IMU polling and USB-gated LTK confirmation.</li>
-            <li><b>Switch 1 Pro</b> — Pro Controller over BLE HOGP and wired USB (<code>057e:2009</code>) for macOS, Linux, PC, and Switch 1. Exposes a unique MAC-based ASCII serial at SPI <code>0x6000</code> so macOS Game Controllers does not create duplicates on reconnect.</li>
+            <li><b>Switch 1 Pro</b> — Pro Controller over BLE and wired USB (<code>057e:2009</code>) for macOS, Linux, PC, and Switch 1. Omits optional Manufacturer Name (<code>0x2A29</code>) for faster reconnects (GAP name <b>Pro Controller</b> unchanged) and exposes a unique MAC-based SPI serial so macOS Game Controllers avoids duplicates.</li>
             <li><b>Xbox Series X|S</b> (<code>045e:0b13</code>) — broadest XInput compatibility.</li>
             <li><b>Xbox Elite 2</b> (<code>045e:0b22</code>) — Windows XInput with Steam paddle support.</li>
             <li><b>Xbox Elite 2 Legacy</b> (<code>045e:0b05</code>) — paddles on macOS/iOS and Linux Steam.</li>
@@ -458,10 +510,10 @@
 
         <section data-hsec="tuning" hidden>
           <h4>Live Tuning</h4>
-          <p>Requires the updated custom firmware. Hold <b>B</b> while plugging in USB for wired D-Input mode, open <b>Tuning</b>, and click <b>Connect Controller</b>.</p>
+          <p>Requires the updated custom firmware. Hold <b>B</b> while plugging in USB for wired D-Input mode, open <b>Tuning</b>, and click <b>Connect Controller</b>. Sliders and presets remain disabled until connected.</p>
           <ul>
-            <li><b>Home Ring brightness</b> — dragging previews immediately in RAM with zero flash wear. <b>Save to Controller</b> persists it in <code>S2BD</code> across USB, 2.4 GHz, and Bluetooth reboots.</li>
-            <li><b>Rumble strength</b> — scales Switch 1/2, Xbox, and D-Input rumble in 2% steps (<code>0–100%</code>). <b>Test Pulse</b> runs a 1-second check. Save persists in <code>S2BD</code>.</li>
+            <li><b>Home Ring brightness</b> — dragging previews immediately with zero flash wear. <b>Save to Controller</b> stores it in persistent controller memory across USB, 2.4 GHz, and Bluetooth reboots.</li>
+            <li><b>Rumble strength</b> — scales Switch 1/2, Xbox, and D-Input rumble in 2% steps (<code>0–100%</code>). <b>Test Pulse</b> runs a 1-second check. Save stores it in persistent controller memory.</li>
             <li><b>Status chips</b> — shows active wired mode, BT slot mode, cable battery percentage, compiled Xbox profile, and whether RAM differs from saved flash.</li>
           </ul>
           <p><b>Planned:</b> stick/trigger dead zones, Home hold power-off time, stock XInput/2.4 GHz rumble scaling, and U2BT controller/dongle WebHID tabs.</p>
@@ -470,10 +522,10 @@
         <section data-hsec="diagnostics" hidden>
           <h4>Diagnostics</h4>
           <ul>
-            <li><b>Controller Test</b> — live animated view of browser Gamepad API input plus rumble tests (~1 s). Supports multiple controllers with the <b>#1 / #2</b> switcher and auto-switch on input, saving checked controls per controller.</li>
+            <li><b>Controller Test</b> — live animated view of Gamepad API input plus rumble tests (~1 s). For <b>2.4G Nintendo</b> (<code>057e:2009</code>, <code>0x30</code> input and <code>0x10</code> rumble) and wired <b>D-Input</b> (<code>2dc8:6012</code>, <code>0x01</code> input), falls back to direct WebHID automatically. Supports <b>#1 / #2</b> switching and saves checked controls per controller.</li>
             <li><b>Paddles (PR, PL, L4, R4)</b> — read directly via WebHID in 8BitDo Stock / D-Input modes. Xbox Elite paddles depend on Steam, SDL, or OS drivers.</li>
             <li><b>Stick Circularity Test</b> — rotate each stick along its outer rim to measure radial error against an ideal circle. Progress is tracked independently per controller.</li>
-            <li><b>Motion (IMU)</b> — reads raw gyro &amp; accelerometer via WebHID from Stock/D-Input (<code>0x01</code>), Switch 1 (<code>0x30</code>, auto-enabled), and Switch 2 (<code>0x05</code>/<code>0x09</code>). Xbox modes do not send IMU data.</li>
+            <li><b>Motion (IMU)</b> — reads raw gyro &amp; accelerometer via WebHID from Stock/D-Input (<code>0x01</code>), Switch 1 (<code>0x30</code>, auto-enabled), and Switch 2 (<code>0x05</code>/<code>0x09</code>), and shows the live WebHID polling rate (<code>Hz</code> / <code>ms</code>). Xbox modes do not send IMU data.</li>
             <li><b>Firmware Details &amp; Problem Report</b> — displays hashes, metadata state, and detected build. Problem Reports omit your MAC address, pairing keys, and backup bytes.</li>
           </ul>
         </section>
@@ -483,9 +535,9 @@
           <ul>
             <li>Header sector <code>0x5000</code> is always erased and written <b>last</b>.</li>
             <li>Every modified sector and the full app + tail image are read back and verified against SHA-256 / byte comparison.</li>
-            <li><b>Back Up Stock v1.10</b> stores only the stock app image (<code>0x23800</code> B) — it contains no Bluetooth keys or MAC address.</li>
+            <li><b>Back Up</b> stores only the stock app image (<code>0x23800</code> B) — it contains no Bluetooth keys or MAC address.</li>
             <li><b>Full 512 KiB Dump</b> includes private pairing/calibration sectors (<code>0x2b000</code>/<code>0x2c000</code>). Keep it private and never share it publicly.</li>
-            <li><b>Restore Stock v1.10</b> restores <code>[0x5000, 0x28800)</code> and clears <code>.cave_ext</code> tail while keeping bonds and mode slots untouched.</li>
+            <li><b>Restore</b> restores <code>[0x5000, 0x28800)</code> and clears <code>.cave_ext</code> tail while keeping bonds and mode slots untouched.</li>
             <li><b>Recovery checkbox</b> — only enable if a previous flash was interrupted and you have a verified stock v1.10 backup.</li>
           </ul>
         </section>

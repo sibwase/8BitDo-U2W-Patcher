@@ -57,6 +57,7 @@ jobs:
             U2T_REPORT_IN,
             buildBootPacket,
             buildDongleJumpBootPacket,
+            buildSwitch1RumblePacket,
             buildTunePacket,
             crc16Modbus,
             crc32,
@@ -71,6 +72,7 @@ jobs:
             parseDongleIdentifyReply,
             parseHomeRingOption,
             parseMotionReport,
+            parseSwitch1InputReport,
             parseTuneReply,
             validateUpdateMetadata,
           } from "./_site/u2w_boot.js";
@@ -115,6 +117,16 @@ jobs:
           const sw1Rpt = new Uint8Array(48); sw1Rpt[12] = 0x05; sw1Rpt[18] = 0x0a;
           const mSw1 = parseMotionReport(0x30, sw1Rpt);
           if (!mSw1 || mSw1.ax !== 5 || mSw1.gx !== 10) throw new Error("motion sw1");
+          // Smoke-test Switch 1 0x30 Gamepad-API fallback parser using live USB 057e:2009 capture bytes.
+          const gpSw1Buf = new Uint8Array([0xbc, 0x40, 0x04, 0x08, 0x01, 0x54, 0xef, 0xbc, 0x00, 0x08, 0x80]);
+          const gpSw1 = parseSwitch1InputReport(0x30, gpSw1Buf);
+          if (!gpSw1 || !gpSw1.buttons[0].pressed || !gpSw1.buttons[10].pressed || !gpSw1.buttons[13].pressed || gpSw1.axes[0] < 0.9 || Math.abs(gpSw1.axes[2]) > 0.01) {
+            throw new Error(`sw1 0x30 fallback failed: ${JSON.stringify(gpSw1)}`);
+          }
+          const rumL = buildSwitch1RumblePacket(63, true, false, 5);
+          if (rumL.length !== 63 || rumL[0] !== 5 || rumL[1] !== 0x98 || rumL[5] !== 0x00 || rumL[7] !== 0x40) {
+            throw new Error("sw1 rumble packet failed");
+          }
           const distDocs = {};
           for (const v of ["switch1", "switch2"]) {
             const doc = JSON.parse(fs.readFileSync(`./_site/dist/u2w-v1.10-${v}.patch.json`, "utf8"));
@@ -153,7 +165,11 @@ jobs:
           dImg[DONGLE_PATCH_OFF] = 0x08; dImg[DONGLE_PATCH_OFF + 1] = 0xb1;
           const dFixed = fixDongleChecksums(dImg);
           const dCrc = (dFixed[0x9d70] | (dFixed[0x9d71] << 8) | (dFixed[0x9d72] << 16) | (dFixed[0x9d73] << 24)) >>> 0;
-          if (dCrc !== ((crc32(dFixed, 0, 0x9d70) ^ 0xffffffff) >>> 0)) throw new Error("dongle crc");
+          const dSum = (dFixed[0x9d74] | (dFixed[0x9d75] << 8) | (dFixed[0x9d76] << 16) | (dFixed[0x9d77] << 24)) >>> 0;
+          // Golden vector from tools/u2w_dongle_flash.py fix_dongle_checksums()
+          if (dCrc !== 0xc4cb05cf || dSum !== 0x00000376) {
+            throw new Error(`dongle checksum mismatch: crc=0x${dCrc.toString(16)} sum=0x${dSum.toString(16)}`);
+          }
           const dSec = expectedDongleSectorBytes(dFixed, DONGLE_APP_START);
           if (dSec.length !== 0x1000 || dSec[0x08] !== 0x4b) throw new Error("dongle sector");
           const dJump = buildDongleJumpBootPacket();

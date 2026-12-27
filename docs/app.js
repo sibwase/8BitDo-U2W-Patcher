@@ -29,6 +29,7 @@ import {
   WRITE_CHUNK,
   applyPatchObject,
   buildDongle125HzImage,
+  buildSwitch1RumblePacket,
   bytesEqual,
   bytesToHex,
   decodeHomeRingCfg,
@@ -41,6 +42,8 @@ import {
   loadStockImage,
   parseHomeRingOption,
   parseMotionReport,
+  parseDInputInputReport,
+  parseSwitch1InputReport,
   sha256Hex,
   validateAndFixImage,
   validateUpdateMetadata,
@@ -73,6 +76,22 @@ ${svgFace(215, 43, "Y")}${svgFace(198, 60, "X")}${svgFace(232, 60, "B")}${svgFac
 <circle data-k="Home" cx="150" cy="40" r="8" fill="#30353d" stroke="${led || "#4d545e"}" stroke-width="2.4"/>${led ? `<circle cx="150" cy="40" r="13" stroke="${led}" stroke-width="5" opacity=".18"/>` : ""}
 </svg>`;
 
+// Matching matte-charcoal SVG for the real 8BitDo Ultimate 2 brick-patterned 2.4G USB-C dongle.
+const dongleSvg = (led, dim, gradient = "dg") => `<svg viewBox="0 0 96 142" fill="none" role="img" aria-label="2.4G USB-C Dongle"><defs><linearGradient id="${gradient}-tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3f4650"/><stop offset="1" stop-color="#2f353d"/></linearGradient><linearGradient id="${gradient}-usbc" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#6e7682"/><stop offset="0.18" stop-color="#b4bcc7"/><stop offset="0.52" stop-color="#9aa3b0"/><stop offset="0.82" stop-color="#c3cbd4"/><stop offset="1" stop-color="#5d6570"/></linearGradient></defs>
+<rect x="29" y="5" width="38" height="29" rx="5.5" fill="url(#${gradient}-usbc)" stroke="#4d545e" stroke-width="1.6" fill-opacity="${dim ? "0.78" : "0.96"}"/>
+<rect x="32.5" y="7.5" width="31" height="2.2" rx="1.1" fill="#e8edf2" opacity="0.55"/>
+<rect x="26" y="33" width="44" height="7" rx="2.5" fill="#2c3139" stroke="#4d545e" stroke-width="1.3"/>
+<rect x="16" y="39" width="64" height="97" rx="6" fill="#1b1f25" fill-opacity="${dim ? "0.86" : "0.98"}" stroke="#4d545e" stroke-width="1.5" ${dim ? 'stroke-dasharray="4 3"' : ""}/>
+<rect x="20" y="43" width="26.5" height="25.5" rx="2.2" fill="url(#${gradient}-tile)"/>
+<rect x="49.5" y="43" width="26.5" height="25.5" rx="2.2" fill="url(#${gradient}-tile)"/>
+<rect x="20" y="71.5" width="56" height="25.5" rx="2.2" fill="url(#${gradient}-tile)"/>
+<rect x="20" y="100" width="26.5" height="14.5" rx="2.2" fill="url(#${gradient}-tile)"/>
+<rect x="49.5" y="100" width="26.5" height="14.5" rx="2.2" fill="url(#${gradient}-tile)"/>
+<rect x="20" y="117.5" width="16" height="15" rx="2.2" fill="url(#${gradient}-tile)"/>
+<rect x="39" y="117.5" width="37" height="15" rx="2.2" fill="url(#${gradient}-tile)"/>
+${led ? `<circle cx="70.5" cy="127" r="6" fill="${led}" opacity="0.22"/><circle cx="70.5" cy="127" r="3.2" fill="${led}" stroke="#1b1f25" stroke-width="1"/>` : ""}
+</svg>`;
+
 const STD_BUTTONS = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "View", "Menu", "L3", "R3", "Up", "Down", "Left", "Right", "Home"];
 const CONTROLS_BASE = [
   "A", "B", "X", "Y",
@@ -86,6 +105,7 @@ const CONTROLS_FULL = [...CONTROLS_BASE, ...PADDLE_KEYS];
 const EXTRA_BUTTON_IDX = { R4: 17, PR: 18, L4: 19, PL: 20 };
 
 function supportsPaddles(gp, modeName) {
+  if (modeName.includes("Switch") || modeName.includes("Nintendo")) return false;
   if (gp && gp.buttons.length > 17) return true;
   return Boolean(modeName.startsWith("8BitDo Stock") && state.motionDev && state.motionLast?.paddles);
 }
@@ -121,9 +141,14 @@ const state = {
   motionOwned: false,
   motionOnReport: null,
   motionLast: null,
+  motionGamepad: null,
   motionPaddles: { PR: false, PL: false, L4: false, R4: false },
   motionCount: 0,
   motionLastUi: 0,
+  motionRateTs: [],
+  motionHz: 0,
+  motionAvgMs: 0,
+  motionRumbleSeq: 0,
   deviceInfo: null,
   variant: "switch2",
   xbox: "series",
@@ -184,6 +209,7 @@ function setToggleGroup(selector, attr, activeValue) {
 
 function setStatus(text, kind = "ok", pct = null) {
   $("dock-text").textContent = text;
+  const dock = document.querySelector(".dock");
   const dot = $("dock-dot");
   if (!text) {
     dot.hidden = true;
@@ -205,6 +231,13 @@ function setStatus(text, kind = "ok", pct = null) {
     bar.style.width = `${clamped}%`;
     pctEl.textContent = `${clamped}%`;
   }
+  if (dock) dock.classList.toggle("has-status", Boolean(text) || pct !== null);
+}
+
+function getFirmwareDisconnectedTitle() {
+  return (state.gpMode || state.tunePad || state.motionDev || getActiveGamepad())
+    ? "Not connected in boot mode"
+    : "Not connected";
 }
 
 function updateBadge() {
@@ -238,27 +271,45 @@ function updateBadge() {
     badge.className = "badge";
     text.textContent = "Not connected";
   }
+  if (!state.pad && !state.deviceInfo) {
+    const fwTitle = $("fw-title");
+    if (fwTitle) fwTitle.textContent = getFirmwareDisconnectedTitle();
+  }
 }
 
 function updateHeroArt() {
   const art = $("hero-pad-art");
-  if (!art) return;
-  if (state.pad) {
-    art.innerHTML = padSvg(ACCENT, false, "hero-g");
-  } else {
-    art.innerHTML = padSvg(null, true, "hero-g");
+  if (art) {
+    art.innerHTML = state.pad ? padSvg(ACCENT, false, "hero-g") : padSvg(null, true, "hero-g");
+  }
+  const dart = $("dongle-art");
+  if (dart) {
+    dart.innerHTML = state.donglePad ? dongleSvg(ACCENT, false, "dg-on") : dongleSvg(null, true, "dg-off");
   }
 }
 
 function syncTuneButtons() {
-  const off = state.busy || !state.tunePad;
+  const noPad = !state.tunePad;
+  const off = state.busy || noPad;
   const hrOk = !state.tuneInfo || ((state.tuneInfo.features ?? 1) & 1) !== 0;
+  const ringCard = $("tune-ring-card");
+  if (ringCard) ringCard.classList.toggle("is-inactive", noPad || !hrOk);
+  const rumbleCard = $("tune-rumble-card");
+  if (rumbleCard) rumbleCard.classList.toggle("is-inactive", noPad);
+  const tuneConnectBtn = $("tune-connect-btn");
+  if (tuneConnectBtn) {
+    tuneConnectBtn.className = noPad ? "btn warn" : "btn primary";
+  }
   $("tune-refresh-btn").disabled = off;
   $("tune-save-btn").disabled = off || !hrOk;
   $("tune-reset-btn").disabled = off || !hrOk;
-  $("tune-ring-slider").disabled = state.busy || (Boolean(state.tuneInfo) && !hrOk);
+  $("tune-ring-slider").disabled = off || !hrOk;
   document.querySelectorAll("#tune-ring-presets button").forEach((b) => {
-    b.disabled = state.busy || (Boolean(state.tuneInfo) && !hrOk);
+    b.disabled = off || !hrOk;
+  });
+  $("tune-rumble-slider").disabled = off;
+  document.querySelectorAll("#tune-rumble-presets button").forEach((b) => {
+    b.disabled = off;
   });
   $("tune-rumble-test-btn").disabled = off;
   $("tune-rumble-save-btn").disabled = off;
@@ -275,38 +326,86 @@ function cancelPendingLiveRing() {
 
 function setBusy(busy) {
   state.busy = busy;
-  document.querySelectorAll(".job").forEach((b) => { b.disabled = busy; });
-  document.querySelectorAll("#opt-variant button, #opt-xbox button, #opt-ring-presets button").forEach((b) => {
-    b.disabled = busy;
-  });
-  $("opt-ring-slider").disabled = busy;
-  $("opt-recover").disabled = busy;
-  $("download-patched-btn").disabled = busy;
-  $("connect-btn").disabled = busy || !("hid" in navigator);
-  $("read-btn").disabled = busy || !state.pad;
-  $("tune-connect-btn").disabled = busy || !("hid" in navigator);
+  const noHid = !("hid" in navigator);
+  document.querySelectorAll(".job").forEach((b) => { b.disabled = busy || noHid; });
+  $("connect-btn").disabled = busy || noHid;
+  $("read-btn").disabled = busy || noHid || !state.pad;
+  $("tune-connect-btn").disabled = busy || noHid;
+  $("backups-open-btn").disabled = busy || noHid;
+  $("backup-card")?.classList.toggle("is-inactive", noHid);
+  syncReviewState();
   syncTuneButtons();
   syncDongleButtons();
 }
 
+function syncReviewState() {
+  const noHid = !("hid" in navigator);
+  const noBackup = Boolean(state.backupsReady && !state.activeBackup);
+  const noBoot = !state.deviceInfo;
+  const lock = noHid || noBackup || noBoot;
+  const off = state.busy || lock;
+  const optCard = $("options-card");
+  if (optCard) optCard.classList.toggle("is-inactive", lock);
+  document.querySelectorAll("#opt-variant button, #opt-xbox button, #opt-ring-presets button").forEach((b) => {
+    b.disabled = off;
+  });
+  $("opt-ring-slider").disabled = off;
+  const revCard = $("review-card");
+  if (revCard) revCard.classList.toggle("is-inactive", lock);
+  $("opt-recover").disabled = off;
+  $("dry-run-btn").disabled = off;
+  $("install-btn").disabled = off;
+  $("download-patched-btn").disabled = off;
+  $("restore-dry-btn").disabled = off;
+  const restoreBtn = $("restore-btn");
+  restoreBtn.disabled = off;
+  restoreBtn.className = lock ? "btn secondary job" : "btn danger job";
+  if (lock) {
+    $("install-btn").className = "btn primary job";
+  }
+  const connectBtn = $("connect-btn");
+  if (connectBtn) {
+    connectBtn.className = noBoot ? "btn warn" : "btn primary";
+  }
+}
+
 function syncDongleButtons() {
   const noHid = !("hid" in navigator);
-  $("dongle-connect-btn").disabled = state.busy || noHid;
-  $("dongle-force").disabled = state.busy;
+  $("dongle-card")?.classList.toggle("is-inactive", noHid);
+  const connectBtn = $("dongle-connect-btn");
+  connectBtn.disabled = state.busy || noHid;
+  connectBtn.className = state.donglePad ? "btn primary" : "btn warn";
+  $("dongle-force").disabled = state.busy || noHid;
   const info = state.dongleInfo;
   const ready = !state.busy && Boolean(state.donglePad && info && info.pid === DONGLE_LOGICAL_PID && info.bootSha === DONGLE_BOOTLOADER_SHA256 && info.metaOk && info.stagingOk);
-  $("dongle-install-btn").disabled = !ready || info?.mode === "125hz";
-  $("dongle-restore-btn").disabled = !ready || info?.mode === "stock";
+  const patchBtn = $("dongle-install-btn");
+  const restoreBtn = $("dongle-restore-btn");
+  if (!state.donglePad || !info) {
+    patchBtn.textContent = "Patch";
+    patchBtn.disabled = true;
+    patchBtn.className = "btn secondary";
+    restoreBtn.disabled = true;
+    restoreBtn.className = "btn secondary";
+  } else {
+    const is125 = info.mode === "125hz";
+    const isStock = info.mode === "stock";
+    patchBtn.textContent = is125 ? "Patch Anyway" : "Patch";
+    patchBtn.disabled = !ready;
+    patchBtn.className = !ready ? "btn secondary" : is125 ? "btn primary" : "btn warn";
+    restoreBtn.disabled = !ready || isStock;
+    restoreBtn.className = !ready || isStock ? "btn secondary" : "btn danger";
+  }
 }
 
 function renderDongleInfo() {
+  updateHeroArt();
   const chips = $("dongle-chips");
   const note = $("dongle-note");
   const info = state.dongleInfo;
   if (!info) {
     chips.hidden = true;
     chips.innerHTML = "";
-    note.innerHTML = "Patches the 2.4G USB receiver (<code>2dc8:6013</code>, stock v1.06) from 62.5 Hz to 125 Hz Switch Pro polling. Power off the controller so the dongle is idle. Does not flash the controller.";
+    note.textContent = "Raises Switch Pro polling (62.5 → 125 Hz) on the 2.4G receiver";
     syncDongleButtons();
     return;
   }
@@ -331,6 +430,8 @@ function renderDongleInfo() {
 
 async function readDongleState() {
   if (!state.donglePad) throw new Error("Connect dongle first");
+  state.dongleInfo = null;
+  renderDongleInfo();
   setStatus("Reading 2.4G dongle", "busy", 0);
   const pid = await state.donglePad.identify();
   log(`dongle identify: logical PID 0x${pid.toString(16).padStart(4, "0")}`);
@@ -421,27 +522,31 @@ async function runDongleFlash(isRestore) {
     return;
   }
 
+  const ordered = [
+    ...dirty.filter((s) => s.addr !== DONGLE_APP_START),
+    ...dirty.filter((s) => s.addr === DONGLE_APP_START),
+  ];
+
   const actionLabel = isRestore ? "Restore stock v1.06 (62.5 Hz)?" : "Install 125 Hz Switch Pro patch?";
-  const ok = await showConfirm({
-    title: actionLabel,
-    body: `This will erase, write, and verify ${dirty.length} dongle sector(s) in [0x5000, 0xf000). Keep the 2.4G receiver plugged in.`,
-    chips: [
+  const ok = await confirmModal(
+    actionLabel,
+    `This will erase, write, and verify ${ordered.length} dongle sector(s) in [0x5000, 0xf000). Keep the 2.4G receiver plugged in.`,
+    [
       isRestore ? "62.5 Hz stock" : "125 Hz Switch Pro",
-      `${dirty.length} sector(s)`,
+      `${ordered.length} sector(s)`,
       ...(force && info.mode === "other" ? ["Recovery"] : []),
     ],
-    confirmLabel: isRestore ? "Restore Dongle" : "Install Patch",
-    danger: isRestore,
-  });
+    isRestore ? "Restore Dongle" : "Install Patch"
+  );
   if (!ok) {
     setStatus("Cancelled", "ok", null);
     return;
   }
 
-  for (let i = 0; i < dirty.length; i++) {
-    const { addr, want } = dirty[i];
-    const basePct = (i / dirty.length) * 100;
-    const span = 100 / dirty.length;
+  for (let i = 0; i < ordered.length; i++) {
+    const { addr, want } = ordered[i];
+    const basePct = (i / ordered.length) * 100;
+    const span = 100 / ordered.length;
     log(`dongle sector 0x${addr.toString(16)}: erasing`);
     setStatus(`Erasing dongle 0x${addr.toString(16)}`, "busy", basePct);
     await state.donglePad.eraseSector(addr);
@@ -463,7 +568,7 @@ async function runDongleFlash(isRestore) {
   }
 
   await readDongleState();
-  log(`SUCCESS: ${dirty.length} dongle sector(s) flashed and verified. Unplug and replug the dongle.`);
+  log(`SUCCESS: ${ordered.length} dongle sector(s) flashed and verified. Unplug and replug the dongle.`);
   setStatus("Dongle updated — unplug and replug", "ok", 100);
 }
 
@@ -525,14 +630,14 @@ function updateTuneUi() {
   syncTuneButtons();
 
   if (!connected) {
-    $("tune-title").textContent = "Live Tuning (USB D-Input)";
-    $("tune-note").innerHTML = "Requires updated custom firmware. Hold <strong>B</strong> and plug in USB (D-Input), then click <strong>Connect Controller</strong>.";
+    $("tune-title").textContent = "Live Tuning";
+    $("tune-note").innerHTML = "Requires custom firmware. Connect in D-Input mode (hold <strong>B</strong> + USB), then click <strong>Connect Controller</strong>";
     chips.hidden = true;
     pill.textContent = "Preview only";
-    saveState.innerHTML = "Dragging previews live in RAM. Save persists in <code>S2BD</code> across reboots.";
+    saveState.innerHTML = `Dragging previews live. Save stores it on the controller across reboots <span class="info-tip" tabindex="0" aria-label="About live preview and saving"><span class="info-trigger qmark">?</span><span class="info-popover" role="tooltip">Moving the slider updates RAM only (zero flash wear). Clicking <b>Save to Controller</b> writes to persistent controller settings (shared across USB, 2.4 GHz, and Bluetooth)</span></span>`;
     $("tune-rumble-pill").textContent = "Preview only";
     $("tune-rumble-label").textContent = `${state.tuneRumblePct}%`;
-    $("tune-rumble-state").innerHTML = "Scales Switch 1/2, Xbox &amp; D-Input (2% steps). Saved in <code>S2BD</code>.";
+    $("tune-rumble-state").innerHTML = `Scales Switch 1/2, Xbox &amp; D-Input rumble in 2% steps <span class="info-tip" tabindex="0" aria-label="About rumble scaling"><span class="info-trigger qmark">?</span><span class="info-popover" role="tooltip">Save stores your preferred strength in persistent controller settings across reboots. Stock XInput and 2.4 GHz firmware rumble are not scaled yet</span></span>`;
     updateRingOrb(state.tunePreviewPct);
     $("tune-ring-label").textContent = `${state.tunePreviewPct}% PWM`;
     updateBadge();
@@ -570,7 +675,7 @@ function updateTuneUi() {
   const dirty = hrSupported && info.activeHrCfg !== info.savedHrCfg;
 
   $("tune-title").textContent = xboxName ? `Connected — ${varName} · ${xboxName}` : `Connected — ${varName}`;
-  $("tune-note").textContent = "Wired D-Input active. Changes apply over USB without reflashing.";
+  $("tune-note").textContent = "Wired D-Input active. Changes apply over USB without reflashing";
   pill.textContent = !hrSupported ? "Stock GPIO (disabled)" : dirty ? "Unsaved live preview" : "Synced with flash";
 
   chips.hidden = false;
@@ -668,19 +773,7 @@ function preselectFromInstalled(cfg) {
 }
 
 function updateBaseAutoNote() {
-  const el = $("base-auto-note");
-  if (!el) return;
-  if (state.activeBackup) {
-    el.textContent = "Base: saved stock v1.10 backup.";
-    return;
-  }
-  if (state.deviceInfo && state.deviceInfo.curSha === STOCK_IMAGE_SHA256) {
-    el.textContent = "Base: connected stock v1.10 device (save a backup in Step 1 first).";
-    return;
-  }
-  el.innerHTML = `No stock v1.10 backup loaded — use Step 1 or <button type="button" id="base-import-inline">import .bin / .dat</button>`;
-  const btn = $("base-import-inline");
-  if (btn) btn.onclick = () => $("base-file-input").click();
+  syncReviewState();
 }
 
 function updateReviewSummary() {
@@ -711,17 +804,22 @@ function updateReviewSummary() {
   const ul = $("review-summary");
 
   const installBtn = $("install-btn");
+  const locked = Boolean(state.backupsReady && !state.activeBackup) || !info;
   const setInstallMode = (mode) => {
-    // mode: "default" (primary green), "changed" (amber, matches Changed badge), "anyway" (primary green)
+    // mode: "inactive" (green), "anyway" (up-to-date, green), "default"/"changed" (needs flash, amber)
     installBtn.textContent = mode === "anyway" ? "Install Anyway" : "Install Firmware";
-    installBtn.className = mode === "changed" ? "btn warn job" : "btn primary job";
+    if (locked || mode === "inactive" || mode === "anyway") {
+      installBtn.className = "btn primary job";
+    } else {
+      installBtn.className = "btn warn job";
+    }
   };
 
   if (!info) {
-    setInstallMode("default");
+    setInstallMode("inactive");
     heading.textContent = "Changes";
     empty.hidden = false;
-    empty.textContent = "Connect in Bootloader mode to preview changes.";
+    empty.textContent = "Connect in Bootloader mode to preview changes";
     ul.hidden = true;
     ul.innerHTML = "";
     return;
@@ -773,20 +871,27 @@ function updateReviewSummary() {
   }
 }
 
-function updateBackupStatus(count = null) {
-  const el = $("backup-status");
-  if (state.activeBackup) {
-    el.hidden = false;
-    el.className = "pill accent";
-    el.textContent = "Active stock v1.10";
-  } else if (count !== null && count > 0) {
-    el.hidden = false;
-    el.className = "pill";
-    el.textContent = `${count} backup(s) stored`;
+function syncDockPadding() {
+  const main = document.querySelector("main.container");
+  if (main) main.style.paddingBottom = "";
+}
+
+function applyBackupBtn(hasBackup) {
+  const btn = $("backup-btn");
+  if (!btn) return;
+  if (hasBackup) {
+    btn.className = "btn backup-loaded job";
+    btn.textContent = "Loaded stock backup";
   } else {
-    el.hidden = true;
-    el.textContent = "";
+    btn.className = "btn warn job";
+    btn.textContent = "Back Up";
   }
+}
+
+function updateBackupStatus() {
+  const hasBackup = Boolean(state.activeBackup);
+  try { localStorage.setItem("u2w_has_backup", hasBackup ? "1" : "0"); } catch {}
+  applyBackupBtn(hasBackup);
 }
 
 function renderDeviceInfo() {
@@ -796,8 +901,8 @@ function renderDeviceInfo() {
   updateBadge();
   updateHeroArt();
   if (!info) {
-    $("fw-title").textContent = "No controller connected";
-    $("fw-note").innerHTML = "Power off, hold <strong>LB + RB</strong>, and plug in USB to enter boot mode (<code>2dc8:3208</code>).";
+    $("fw-title").textContent = getFirmwareDisconnectedTitle();
+    $("fw-note").innerHTML = `Power off, hold <strong>LB + RB</strong>, and plug in USB to enter boot mode <span class="info-tip" tabindex="0" aria-label="Bootloader USB ID"><span class="info-trigger qmark">?</span><span class="info-popover" role="tooltip">Bootloader enumerates as USB HID <code>2dc8:3208</code>. Close Steam or 8BitDo software if it cannot open</span></span>`;
     chips.hidden = true;
     kv.innerHTML = "<div><dt>Device</dt><dd>Not read yet</dd></div>";
     return;
@@ -935,7 +1040,7 @@ async function resolveStockBase() {
   if (state.deviceInfo && state.deviceInfo.curSha === STOCK_IMAGE_SHA256) {
     return loadStockImage(state.deviceInfo.curApp);
   }
-  throw new Error("No stock v1.10 backup loaded. Back up your stock controller or import a .bin/.dat file in Step 1.");
+  throw new Error("No stock v1.10 backup loaded. Back up or select a .bin/.dat file in Step 1.");
 }
 
 async function runPlan(isRestore, execute) {
@@ -1298,14 +1403,40 @@ function mountGamepadEmpty(msg) {
   $("gamepad-area").innerHTML = `<div class="test"><div class="test-pic-col"><div class="test-pic dimmed">${padSvg(null, false, "test-g")}</div><h2 class="test-caption">Controller Test</h2></div><div class="test-span-rest"><p class="muted">${msg}</p></div></div>`;
 }
 
+function hasWebHidSwitch1Rumble() {
+  return Boolean(state.motionDev && state.motionDev.vendorId === NINTENDO_VID && state.motionDev.productId === 0x2009);
+}
+
+async function playWebHidSwitch1Rumble(op) {
+  const dev = state.motionDev;
+  if (!dev || !dev.opened) throw new Error("Connect Motion Sensor first for WebHID rumble.");
+  const len = switch1OutputReportLength(dev) || 63;
+  const leftOn = op !== "right";
+  const rightOn = op !== "left";
+  try {
+    for (let i = 0; i < 10; i++) {
+      const pkt = buildSwitch1RumblePacket(len, leftOn, rightOn, state.motionRumbleSeq++);
+      await dev.sendReport(0x10, pkt);
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  } finally {
+    try {
+      const stop = buildSwitch1RumblePacket(len, false, false, state.motionRumbleSeq++);
+      await dev.sendReport(0x10, stop);
+    } catch {
+      // Ignore stop errors if controller unplugged mid-pulse.
+    }
+  }
+}
+
 function mountGamepadLive(gp, modeName) {
   const area = $("gamepad-area");
-  const hasRumble = Boolean(gp.vibrationActuator);
+  const hasRumble = Boolean(gp.vibrationActuator) || hasWebHidSwitch1Rumble();
   const showPaddles = supportsPaddles(gp, modeName);
   state.gpControls = showPaddles ? CONTROLS_FULL : CONTROLS_BASE;
 
   const cleanName = gp.id.replace(/\s*\(.*$/, "").trim() || gp.id;
-  const vibText = hasRumble ? "Available (left & right)" : "Not available here";
+  const vibText = hasRumble ? "Available" : "Not available here";
   const btn = (op, label) => `<button class="btn secondary sm" data-op="${op}"${hasRumble ? "" : " disabled"}>${label}</button>`;
 
   area.innerHTML = `<div class="test">
@@ -1321,15 +1452,15 @@ function mountGamepadLive(gp, modeName) {
         <dt>Vibration</dt><dd id="test-vibration"></dd>
       </dl>
       <div class="rum">${btn("both", "Vibrate Both")}${btn("left", "Left Motor")}${btn("right", "Right Motor")}</div>
-      <p class="res" id="test-res">Vibrates briefly (~1 s). Read-only test.</p>
+      <p class="res" id="test-res">Vibrates briefly (~1 s). Read-only test</p>
     </div>
     <div class="test-inputs">
       <div class="tg">
         <div><div class="tg-row"><span>LT</span><span class="mono sm" id="test-lt-pct">0%</span></div><i><i id="test-lt"></i></i></div>
         <div><div class="tg-row"><span>RT</span><span class="mono sm" id="test-rt-pct">0%</span></div><i><i id="test-rt"></i></i></div>
       </div>
-      <div class="seen" id="test-seen">${state.gpControls.map((c) => `<span data-c="${c}">${CONTROL_LABELS[c] || c}</span>`).join("")}<span class="count-inline" id="test-count"></span></div>
-      <p class="res">PR, PL, L4, R4 work via WebHID in Stock / D-Input. Xbox Elite paddles need Steam/SDL.</p>
+      <div class="seen" id="test-seen">${state.gpControls.map((c) => `<span data-c="${c}">${CONTROL_LABELS[c] || c}</span>`).join("")}<span class="count-inline done-check" id="test-count" title="All controls checked" aria-label="All controls checked">✓</span></div>
+      <p class="res">PR, PL, L4, R4 work only in Stock / D-Input and Xbox Elite modes</p>
     </div>
   </div>`;
 
@@ -1354,32 +1485,37 @@ function paintSeen() {
   }
   document.querySelectorAll("#test-seen [data-c]").forEach((el) => el.classList.toggle("s", state.gpSeen.has(el.dataset.c)));
   const count = $("test-count");
-  if (count) count.innerHTML = `<b>${checked} of ${state.gpControls.length}</b> controls checked`;
+  if (count) count.classList.toggle("is-done", state.gpControls.length > 0 && checked === state.gpControls.length);
 }
 
 async function runRumble(op) {
   const gp = getActiveGamepad();
   const res = $("test-res");
-  if (state.rumbleBusy || !gp || !gp.vibrationActuator) {
+  const useHid = (!gp || !gp.vibrationActuator) && hasWebHidSwitch1Rumble();
+  if (state.rumbleBusy || (!useHid && (!gp || !gp.vibrationActuator))) {
     if (res) res.textContent = "Vibration is not available for this controller/browser.";
     return;
   }
   state.rumbleBusy = true;
   document.querySelectorAll("#gamepad-area [data-op]").forEach((b) => { b.disabled = true; });
   try {
-    const strong = op === "right" ? 0 : 1;
-    const weak = op === "left" ? 0 : 1;
-    await gp.vibrationActuator.playEffect("dual-rumble", {
-      duration: 1000,
-      strongMagnitude: strong,
-      weakMagnitude: weak,
-    });
+    if (useHid) {
+      await playWebHidSwitch1Rumble(op);
+    } else {
+      const strong = op === "right" ? 0 : 1;
+      const weak = op === "left" ? 0 : 1;
+      await gp.vibrationActuator.playEffect("dual-rumble", {
+        duration: 1000,
+        strongMagnitude: strong,
+        weakMagnitude: weak,
+      });
+    }
     if (res) res.textContent = "Sent vibration pulse. Did you feel it?";
   } catch (err) {
     if (res) res.textContent = `Vibration error: ${err.message}`;
   } finally {
     state.rumbleBusy = false;
-    const hasRumble = Boolean(getActiveGamepad()?.vibrationActuator);
+    const hasRumble = Boolean(getActiveGamepad()?.vibrationActuator) || hasWebHidSwitch1Rumble();
     document.querySelectorAll("#gamepad-area [data-op]").forEach((b) => { b.disabled = !hasRumble; });
   }
 }
@@ -1596,7 +1732,10 @@ function startGamepadPolling() {
     }
     const pads = getConnectedGamepads();
     let gp = getActiveGamepad();
-    if (pads.length >= 2 && gp) {
+    const usingHidFallback = !gp && Boolean(state.motionGamepad);
+    if (usingHidFallback) {
+      gp = state.motionGamepad;
+    } else if (pads.length >= 2 && gp) {
       const now = performance.now();
       let activeChanged = false;
       let otherActivated = null;
@@ -1643,7 +1782,12 @@ function startGamepadPolling() {
     return;
   }
 
-  const modeName = detectControllerMode(gp.id, { tuneInfo: state.tuneInfo });
+  const modeName = usingHidFallback
+    ? detectControllerMode("", {
+      vendorId: state.motionDev?.vendorId,
+      productId: state.motionDev?.productId,
+    })
+    : detectControllerMode(gp.id, { tuneInfo: state.tuneInfo });
   if (state.gpMode !== modeName) {
     state.gpMode = modeName;
     updateBadge();
@@ -1657,7 +1801,7 @@ function startGamepadPolling() {
     drawCircPlots();
     paintSeen();
   }
-  const liveKey = `live:${gpKey}:${modeName}:${Boolean(gp.vibrationActuator)}:${supportsPaddles(gp, modeName)}`;
+  const liveKey = `live:${gpKey}:${modeName}:${Boolean(gp.vibrationActuator)}:${hasWebHidSwitch1Rumble()}:${supportsPaddles(gp, modeName)}`;
   if (state.gpMountedKey !== liveKey) {
     state.gpMountedKey = liveKey;
     state.gpLastSeenSig = "";
@@ -1818,6 +1962,16 @@ function updateMotionUi(sample) {
   pill.className = "pill ok";
   const battNote = sample.battery !== null ? ` · raw battery=${sample.battery}` : "";
   $("motion-meta").textContent = `Packets: ${state.motionCount}${battNote}`;
+  const rateEl = $("motion-rate");
+  if (rateEl) {
+    if (state.motionHz > 0) {
+      rateEl.hidden = false;
+      rateEl.textContent = `${state.motionHz.toFixed(1)} Hz · ${state.motionAvgMs.toFixed(1)} ms`;
+    } else {
+      rateEl.hidden = true;
+      rateEl.textContent = "";
+    }
+  }
   $("motion-hex").textContent = bytesToHex(sample.raw).match(/.{1,2}/g)?.join(" ") || "—";
 }
 
@@ -1835,8 +1989,12 @@ async function detachMotion() {
   state.motionDev = null;
   state.motionOwned = false;
   state.motionOnReport = null;
+  state.motionGamepad = null;
   state.motionPaddles = { PR: false, PL: false, L4: false, R4: false };
   state.motionCount = 0;
+  state.motionRateTs = [];
+  state.motionHz = 0;
+  state.motionAvgMs = 0;
   $("motion-disconnect-btn").disabled = true;
   $("motion-connect-btn").hidden = false;
   const pill = $("motion-source-pill");
@@ -1860,7 +2018,9 @@ function switch1OutputReportLength(dev) {
 
 async function sendSwitch1EnableImu(dev) {
   const detectedLen = switch1OutputReportLength(dev);
-  const lengths = detectedLen ? [...new Set([detectedLen, 48, 63])] : [48, 63];
+  // Avoid sending 0x80 USB handshake here (causes ~3s macOS HID stalls against AppleGCHIDUserEventDriver).
+  // Match exact descriptor length when known so we never send a wrong-size output report.
+  const lengths = detectedLen ? [detectedLen] : [48, 63];
   let lastErr = null;
   for (const len of lengths) {
     try {
@@ -1887,8 +2047,10 @@ function clearMotionUi() {
     if (bar) { bar.style.left = "50%"; bar.style.width = "0%"; }
   }
   const meta = $("motion-meta");
+  const rate = $("motion-rate");
   const hex = $("motion-hex");
   if (meta) meta.textContent = "Waiting for sensor packets";
+  if (rate) { rate.hidden = true; rate.textContent = ""; }
   if (hex) hex.textContent = "—";
 }
 
@@ -1896,19 +2058,40 @@ async function attachMotionDevice(dev, owned) {
   await detachMotion();
   clearMotionUi();
   state.motionLast = null;
+  state.motionGamepad = null;
   if (!dev.opened) await dev.open();
   state.motionDev = dev;
   state.motionOwned = owned;
   state.motionCount = 0;
+  state.motionRateTs = [];
+  state.motionHz = 0;
+  state.motionAvgMs = 0;
   state.motionOnReport = (ev) => {
     const view = ev.data;
     const bytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+    if (dev.vendorId === NINTENDO_VID && dev.productId === 0x2009 && (ev.reportId === 0x30 || (ev.reportId === 0 && bytes[0] === 0x30))) {
+      const gpSnap = parseSwitch1InputReport(ev.reportId, bytes);
+      if (gpSnap) state.motionGamepad = gpSnap;
+    } else if (dev.vendorId === VID && dev.productId !== BOOT_PID && (ev.reportId === 0x01 || (ev.reportId === 0 && bytes[0] === 0x01))) {
+      const gpSnap = parseDInputInputReport(ev.reportId, bytes);
+      if (gpSnap) state.motionGamepad = gpSnap;
+    }
     const sample = parseMotionReport(ev.reportId, bytes);
     if (!sample) return;
     state.motionCount++;
     state.motionLast = sample;
     if (sample.paddles) state.motionPaddles = sample.paddles;
     const now = performance.now();
+    const ts = state.motionRateTs;
+    ts.push(now);
+    while (ts.length > 256 || (ts.length > 2 && now - ts[0] > 1000)) ts.shift();
+    if (ts.length >= 2) {
+      const span = ts[ts.length - 1] - ts[0];
+      if (span > 0) {
+        state.motionAvgMs = span / (ts.length - 1);
+        state.motionHz = 1000 / state.motionAvgMs;
+      }
+    }
     if (now - state.motionLastUi >= 33) {
       state.motionLastUi = now;
       updateMotionUi(sample);
@@ -1952,25 +2135,34 @@ function setupTabs() {
     ["tab-btn-tuning", "panel-tuning", "tuning"],
     ["tab-btn-diagnostics", "panel-diagnostics", "diagnostics"],
   ];
-  for (const [btnId, panelId, name] of tabs) {
-    $(btnId).onclick = () => {
-      state.activeTab = name;
-      for (const [b, p] of tabs) {
-        const active = b === btnId;
-        $(b).classList.toggle("active", active);
-        $(b).setAttribute("aria-selected", String(active));
-        $(p).hidden = !active;
-      }
-      if (name === "diagnostics") {
-        startGamepadPolling();
-        drawCircPlots();
-        tryAutoAttachMotion();
-      } else {
-        stopGamepadPolling();
-      }
-    };
+  const activateTab = (name, save = true) => {
+    state.activeTab = name;
+    if (save) {
+      try { localStorage.setItem("u2w_active_tab", name); } catch {}
+    }
+    for (const [b, p, n] of tabs) {
+      const active = n === name;
+      $(b).classList.toggle("active", active);
+      $(b).setAttribute("aria-selected", String(active));
+      $(p).hidden = !active;
+    }
+    delete document.documentElement.dataset.tab;
+    if (name === "diagnostics") {
+      startGamepadPolling();
+      drawCircPlots();
+      tryAutoAttachMotion();
+    } else {
+      stopGamepadPolling();
+    }
+  };
+  for (const [btnId, , name] of tabs) {
+    $(btnId).onclick = () => activateTab(name, true);
   }
-  $("goto-firmware-btn").onclick = () => $("tab-btn-firmware").click();
+  $("goto-firmware-btn").onclick = () => activateTab("firmware", true);
+  try {
+    const saved = localStorage.getItem("u2w_active_tab");
+    if (saved === "tuning" || saved === "diagnostics") activateTab(saved, false);
+  } catch {}
 }
 
 function scheduleLiveHomeRing(pct) {
@@ -2096,7 +2288,9 @@ function setupOptions() {
 function setupDialogsAndButtons() {
   $("log-toggle").onclick = () => {
     const panel = $("log-panel");
+    const dock = document.querySelector(".dock");
     panel.hidden = !panel.hidden;
+    if (dock) dock.classList.toggle("open", !panel.hidden);
     $("log-copy-btn").hidden = panel.hidden || state.logs.length === 0;
     $("log-toggle").textContent = panel.hidden ? "Show Log ▴" : "Hide Log ▾";
   };
@@ -2238,20 +2432,32 @@ function setupDialogsAndButtons() {
     const dev = devs[0];
     if (dev.productId === DONGLE_APP_PID) {
       setStatus("Entering dongle bootloader", "busy", null);
-      const pid = await jumpDongleToBootloader(dev);
-      log(`Verified idle dongle PID 0x${pid.toString(16).padStart(4, "0")}; sent bootloader reboot command.`);
-      try { await dev.close(); } catch {}
+      try {
+        const pid = await jumpDongleToBootloader(dev);
+        log(`Verified idle dongle PID 0x${pid.toString(16).padStart(4, "0")}; sent bootloader reboot command.`);
+      } finally {
+        try { await dev.close(); } catch {}
+      }
       setStatus("Dongle rebooted to 2dc8:3208 — click Connect Dongle again", "ok", null);
       return;
     }
     if (state.donglePad) await state.donglePad.close();
+    state.dongleInfo = null;
     state.donglePad = new BootPadWebHID(dev, {
       minAddr: DONGLE_APP_START,
       maxEnd: DONGLE_ERASE_END,
     });
-    await state.donglePad.open();
-    log("Connected WebHID dongle bootloader 2dc8:3208");
-    await readDongleState();
+    try {
+      await state.donglePad.open();
+      log("Connected WebHID dongle bootloader 2dc8:3208");
+      await readDongleState();
+    } catch (err) {
+      await state.donglePad.close();
+      state.donglePad = null;
+      state.dongleInfo = null;
+      renderDongleInfo();
+      throw err;
+    }
   });
   $("dongle-install-btn").onclick = () => runJob(() => runDongleFlash(false));
   $("dongle-restore-btn").onclick = () => runJob(() => runDongleFlash(true));
@@ -2376,6 +2582,20 @@ function setupDialogsAndButtons() {
 
 function setupDisconnectListener() {
   if (!("hid" in navigator)) return;
+  navigator.hid.addEventListener("connect", (ev) => {
+    const d = ev.device;
+    if (state.activeTab !== "diagnostics" || state.motionDev || state.pad || state.donglePad) return;
+    if (!((d.vendorId === VID && d.productId !== BOOT_PID) || d.vendorId === NINTENDO_VID)) return;
+    // Wait briefly so macOS finishes binding the HID driver before WebHID opens it.
+    setTimeout(async () => {
+      if (state.activeTab !== "diagnostics" || state.motionDev || state.pad || state.donglePad) return;
+      try {
+        await attachMotionDevice(d, true);
+      } catch (err) {
+        log(`Motion auto-attach on connect skipped: ${err.message}`);
+      }
+    }, 800);
+  });
   navigator.hid.addEventListener("disconnect", async (ev) => {
     if (state.pad && ev.device === state.pad.device) {
       await state.pad.close();
@@ -2415,13 +2635,43 @@ function setupDisconnectListener() {
   });
 }
 
+function detectRecommendedOptions() {
+  const plat = String(navigator.userAgentData?.platform || navigator.platform || "").toLowerCase();
+  const ua = String(navigator.userAgent || "").toLowerCase();
+  const isApple = /mac|iphone|ipad|ipod/.test(plat) || /mac os x|iphone|ipad|ipod/.test(ua);
+  const isLinux = /linux|cros/.test(plat) || (/linux|steamdeck|cros/.test(ua) && !/android/.test(ua));
+  if (isApple) {
+    return { variant: "switch1", xbox: "elite-legacy" };
+  }
+  if (isLinux) {
+    return { variant: "switch2", xbox: "elite" };
+  }
+  return { variant: "switch2", xbox: "series" };
+}
+
 async function init() {
+  try {
+    if (localStorage.getItem("u2w_has_backup") === "1") applyBackupBtn(true);
+  } catch {}
+  const osDefaults = detectRecommendedOptions();
+  state.variant = osDefaults.variant;
+  state.xbox = osDefaults.xbox;
+  setToggleGroup("#opt-variant button", "value", state.variant);
+  setToggleGroup("#opt-xbox button", "value", state.xbox);
   if (!("hid" in navigator)) {
     $("nohid-banner").hidden = false;
     $("connect-btn").disabled = true;
     $("dongle-connect-btn").disabled = true;
     $("tune-connect-btn").disabled = true;
     $("motion-connect-btn").disabled = true;
+    $("backups-open-btn").disabled = true;
+    $("backup-btn").disabled = true;
+    $("backup-full-btn").disabled = true;
+    $("dongle-force").disabled = true;
+    $("backup-card")?.classList.add("is-inactive");
+    $("dongle-card")?.classList.add("is-inactive");
+    $("fw-hero-card")?.classList.add("is-inactive");
+    $("tune-hero-card")?.classList.add("is-inactive");
   }
   updateHeroArt();
   setupTabs();
@@ -2435,17 +2685,29 @@ async function init() {
       updateBadge();
     }
     startGamepadPolling();
+    if (state.activeTab === "diagnostics") tryAutoAttachMotion();
+  });
+  window.addEventListener("focus", () => {
+    if (state.activeTab === "diagnostics") tryAutoAttachMotion();
   });
   window.addEventListener("gamepaddisconnected", () => {
     const gp = getActiveGamepad();
     state.gpMode = gp ? detectControllerMode(gp.id, { tuneInfo: state.tuneInfo }) : "";
     updateBadge();
   });
+  const initGp = getActiveGamepad();
+  if (initGp) {
+    state.gpMode = detectControllerMode(initGp.id, { tuneInfo: state.tuneInfo });
+  }
+  updateBadge();
   updateRingAndReview();
   updateTuneUi();
   resetCircularity();
   await refreshBackupsUi().catch((e) => log(`IndexedDB unavailable: ${e.message}`));
+  state.backupsReady = true;
   updateReviewSummary();
+  syncDockPadding();
+  window.addEventListener("resize", syncDockPadding);
 }
 
 init();
