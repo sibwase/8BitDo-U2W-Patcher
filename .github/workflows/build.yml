@@ -13,12 +13,16 @@ on:
       - "patches/u2w/**"
       - "dist/u2w-v1.10-*.patch.json"
       - "tools/u2w_boot.py"
+      - "tools/u2w_dongle_flash.py"
+      - "tools/test_u2w_dongle_flash.py"
       - ".github/workflows/build.yml"
   pull_request:
     paths:
       - "patches/u2w/**"
       - "dist/u2w-v1.10-*.patch.json"
       - "tools/u2w_boot.py"
+      - "tools/u2w_dongle_flash.py"
+      - "tools/test_u2w_dongle_flash.py"
       - ".github/workflows/build.yml"
 
 jobs:
@@ -49,6 +53,7 @@ jobs:
           if [ -f patches/u2w/test_home_ring.py ]; then
             python3 patches/u2w/test_home_ring.py
           fi
+          python3 tools/test_u2w_dongle_flash.py
 
       - name: Fetch tc32-elf-gcc toolchain (Linux x86_64)
         run: |
