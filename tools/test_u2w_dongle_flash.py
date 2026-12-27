@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import os
 import struct
 import sys
@@ -17,23 +18,40 @@ import u2w_dongle_flash as df  # noqa: E402
 
 
 class FakePad:
-    def __init__(self, flash: bytes) -> None:
+    def __init__(self, flash: bytes, fail_after: int | None = None) -> None:
         self.flash = bytearray(flash)
         self.writes = 0
+        self.fail_after = fail_after  # cut the power once this many erases/writes are done
 
     def read_range(self, addr: int, size: int, **_: object) -> bytes:
         return bytes(self.flash[addr : addr + size])
 
     def erase_sector(self, addr: int) -> None:
+        self.check_power()
         self.writes += 1
         self.flash[addr : addr + df.SECTOR_SIZE] = b"\xff" * df.SECTOR_SIZE
 
     def write_chunk(self, addr: int, data: bytes) -> None:
+        self.check_power()
+        assert self.flash[addr : addr + len(data)] == b"\xff" * len(data)
         self.writes += 1
         self.flash[addr : addr + len(data)] = data
 
+    def check_power(self) -> None:
+        if self.writes == self.fail_after:
+            raise RuntimeError("power lost")
+
     def close(self) -> None:
         pass
+
+
+def bootloader_accepts(flash: bytes, base: int) -> bool:
+    """Dongle bootloader 0x1e4: the flag and length always come from the app header, even for staging."""
+    size = struct.unpack_from("<I", flash, df.APP_START + 0x18)[0]
+    assert size < 0x10000, "header erased: the bootloader would read flash for hours"
+    if not flash[df.APP_START + 0x1E]:
+        return True
+    return sum(flash[base : base + size - 4]) == struct.unpack_from("<I", flash, base + size)[0]
 
 
 def metadata(pending: int = 0) -> bytes:
@@ -65,12 +83,21 @@ def run(*argv: str) -> tuple[str, str]:
 def main() -> None:
     img = bytearray((i * 7 + (i >> 8)) & 0xFF for i in range(df.IMAGE_SIZE))
     img[df.PATCH_OFF : df.PATCH_OFF + 2] = df.STOCK_INSN
+    for off, stock_bytes in df.RF_HOOKS.values():
+        img[off : off + len(stock_bytes)] = stock_bytes
+    for off, (stock_bytes, _) in df.STICK_PATCHES.items():
+        img[off : off + len(stock_bytes)] = stock_bytes
     img[0x08:0x0C] = b"KNLT"
     struct.pack_into("<I", img, 0x18, 0x9D74)
     struct.pack_into("<H", img, 0x1C, df.LOGICAL_PID)
-    stock = bytes(img)
+    stock = df.fix_dongle_checksums(img)
     df.STOCK_IMAGE_SHA256 = df.sha256(stock)
     patched = df.build_125hz_image(stock)
+    assert all(patched[o : o + len(new)] == new for o, (_, new) in df.STICK_PATCHES.items())
+    # What earlier versions of this tool installed: 125 Hz without the stick centre fix
+    old_125hz = bytearray(stock)
+    old_125hz[df.PATCH_OFF : df.PATCH_OFF + 2] = df.PATCH_125HZ_INSN
+    old_125hz = df.fix_dongle_checksums(old_125hz)
     other = bytes([stock[0] ^ 1]) + stock[1:]
 
     pad: FakePad | None = None
@@ -133,6 +160,66 @@ def main() -> None:
             err, out = run("--execute", "--force")
             assert not err and "WARNING" in out
             assert pad.read_range(df.APP_START, df.IMAGE_SIZE) == patched
+
+            # Combined-packet patch: hooks + tail are written, recognized later, and fully removed again
+            doc = {
+                "format": df.RF_PATCH_FORMAT,
+                "base_image_sha256": df.sha256(stock),
+                "hooks": {n: "01020304" for n in df.RF_HOOKS},
+                "tail_hex": "a5" * 100,
+            }
+            image, tail = df.build_rf_image(stock, doc, check_hash=False)
+            Path("rf.json").write_text(json.dumps(doc))
+            pad = FakePad(make_flash(stock, stock, metadata()))
+            err, _ = run("--rf-patch", "rf.json", "--execute")
+            assert "patched_sha256" in err and pad.writes == 0
+            doc["patched_sha256"] = df.sha256(image + tail)
+            Path("rf.json").write_text(json.dumps(doc))
+            before = bytes(pad.flash)
+            err, _ = run("--rf-patch", "rf.json", "--execute")
+            assert not err, err
+            want = (image + tail).ljust(df.ERASE_END - df.APP_START, b"\xff")
+            assert pad.read_range(df.APP_START, len(want)) == want
+            assert pad.flash[: df.APP_START] == before[: df.APP_START]
+            assert pad.flash[df.ERASE_END :] == before[df.ERASE_END :]
+            err, _ = run("--restore", "--execute")
+            assert not err and bytes(pad.flash) == before
+            err, _ = run("--rf-patch", "rf.json", "--restore")
+            assert "cannot be combined" in err
+
+            # Power loss after any erase/write: a complete image boots, or the bootloader restores stock
+            region = df.ERASE_END - df.APP_START
+            doc2 = doc | {"tail_hex": "5a" * 200}
+            doc2["patched_sha256"] = df.sha256(image + bytes.fromhex(doc2["tail_hex"]))
+            Path("rf2.json").write_text(json.dumps(doc2))
+            rf = (image + tail).ljust(region, b"\xff")
+            rf2 = (image + bytes.fromhex(doc2["tail_hex"])).ljust(region, b"\xff")
+            plain, hz125 = stock.ljust(region, b"\xff"), patched.ljust(region, b"\xff")
+            for old, new, argv in (
+                (plain, rf, ("--rf-patch", "rf.json")), (hz125, rf, ("--rf-patch", "rf.json")),
+                (rf, rf2, ("--rf-patch", "rf2.json")), (rf, hz125, ()), (rf, plain, ("--restore",)),
+                (plain, hz125, ()),
+                (old_125hz.ljust(region, b"\xff"), hz125, ()),
+            ):
+                start = make_flash(old, stock, metadata())
+                pad = FakePad(start)
+                err, _ = run(*argv, "--execute")
+                assert not err and pad.read_range(df.APP_START, region) == new, err
+                for cut in range(pad.writes):
+                    pad = FakePad(start, cut)
+                    err, _ = run(*argv, "--execute")
+                    assert err == "power lost"
+                    if bootloader_accepts(pad.flash, df.APP_START):
+                        assert pad.read_range(df.APP_START, region) in (old, new), hex(cut)
+                    else:
+                        assert bootloader_accepts(pad.flash, df.STAGING_START)
+
+            # Oversized tails and patches for another image are refused
+            for bad in ({"tail_hex": "00" * (df.TAIL_SIZE + 1)}, {"base_image_sha256": "0" * 64}):
+                Path("bad.json").write_text(json.dumps(doc | bad))
+                pad.writes = 0
+                err, _ = run("--rf-patch", "bad.json", "--execute")
+                assert err and pad.writes == 0
         finally:
             os.chdir(cwd)
 

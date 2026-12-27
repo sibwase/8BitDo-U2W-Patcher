@@ -11,6 +11,9 @@ Fixes stock v1.06's Switch Pro USB 0x30 report throttling (62.5 Hz -> 125 Hz):
   - Changing that single byte from `0x0a` (#10) to `0x08` (#8) unlocks exact
     125 Hz (8.000 ms) Switch Pro polling (native wired Pro Controller cadence).
 
+Also fixes the Switch-mode stick centre: stock sends 0xfff - (raw >> 4) = 0x800 at rest, but its
+factory calibration (SPI 0x603d) claims 0x7f0, so hosts see every stick about 0.8% off centre.
+
 Safety:
   - Dry-run by default; pass --execute to write flash.
   - Verifies logical PID 0x6013, pinned bootloader SHA-256, and stock v1.06
@@ -27,11 +30,13 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import select
 import struct
 import sys
 import time
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -54,6 +59,7 @@ APP_END = APP_START + IMAGE_SIZE
 STAGING_START = 0x13000
 METADATA_START = 0x12000
 SECTOR_SIZE = 0x1000
+CHECKSUM_ADDR = APP_START + 0x9D74  # byte sum the bootloader checks
 ERASE_END = (APP_END + SECTOR_SIZE - 1) & -SECTOR_SIZE  # 0x0F000
 
 STOCK_BOOTLOADER_SHA256 = (
@@ -68,6 +74,24 @@ PATCH_OFF = 0x51F4
 STOCK_INSN = bytes((0x0A, 0xB1))  # little-endian 0xb10a: tadds r1, #10
 PATCH_125HZ_INSN = bytes((0x08, 0xB1))  # little-endian 0xb108: tadds r1, #8
 
+# Switch-mode stick data as image offset -> (stock, patched); 12-bit pairs, 0x7f0 -> centre 0x800, range 0x7ff.
+_STOCK, _CENTRE, _RANGE = (bytes.fromhex(h) for h in ("f0077f", "000880", "fff77f"))
+STICK_PATCHES = {
+    # SPI 0x603d: left max, centre, min; right centre, min, max
+    0x8145: (_STOCK * 6, _RANGE + _CENTRE + _RANGE + _CENTRE + _RANGE * 2),
+    0x84D8: (_STOCK * 2, _CENTRE * 2),  # resting sticks in 0x21 subcommand replies
+    0x9D17: (_STOCK * 2, _CENTRE * 2),  # initial 0x30 report
+}
+
+# Optional combined 2.4G stick + IMU packets (patches/u2w_dongle): hook image offsets and stock bytes.
+RF_PATCH_FORMAT = "u2w-dongle-rf-patch-v1"
+# None may be in flash sector 0x5000: the bootloader needs its header to auto-restore from staging.
+RF_HOOKS = {
+    "hook_rx": (0x12C4, bytes.fromhex("ff97ce9c")),
+    "hook_main": (0x1536, bytes.fromhex("23ec76bb")),
+}
+TAIL_SIZE = ERASE_END - APP_END  # erased in stock; holds the patch code
+
 APP_REPORT_OUT = 0x81
 APP_REPORT_IN = 0x02
 
@@ -80,12 +104,7 @@ def sha256(data: bytes) -> str:
 
 
 def telink_crc32_no_xor(buf: bytes) -> int:
-    crc = 0xFFFFFFFF
-    for b in buf:
-        crc ^= b
-        for _ in range(8):
-            crc = (crc >> 1) ^ (0xEDB88320 if (crc & 1) else 0)
-    return crc
+    return zlib.crc32(buf) ^ 0xFFFFFFFF
 
 
 def fix_dongle_checksums(buf: bytearray) -> bytes:
@@ -118,7 +137,50 @@ def build_125hz_image(stock: bytes) -> bytes:
         )
     buf = bytearray(stock)
     buf[PATCH_OFF : PATCH_OFF + 2] = PATCH_125HZ_INSN
+    for off, (old, new) in STICK_PATCHES.items():
+        if buf[off : off + len(old)] != old:
+            raise ValueError(f"unexpected stick data at +{off:#x}: {buf[off : off + len(old)].hex()}")
+        buf[off : off + len(new)] = new
     return fix_dongle_checksums(buf)
+
+
+def build_rf_image(stock: bytes, doc: dict, check_hash: bool = True) -> tuple[bytes, bytes]:
+    """Apply a combined-packet patch on top of the 125 Hz image. Returns (image, tail at APP_END)."""
+    if doc.get("format") != RF_PATCH_FORMAT:
+        raise ValueError(f"unsupported dongle RF patch format: {doc.get('format')!r}")
+    if doc.get("base_image_sha256") != sha256(stock):
+        raise ValueError("dongle RF patch was built for a different stock image")
+    if set(doc["hooks"]) != set(RF_HOOKS):
+        raise ValueError(f"unexpected hooks in dongle RF patch: {sorted(doc['hooks'])}")
+    buf = bytearray(build_125hz_image(stock))
+    for name, (off, stock_bytes) in RF_HOOKS.items():
+        new = bytes.fromhex(doc["hooks"][name])
+        if len(new) != len(stock_bytes) or buf[off : off + len(new)] != stock_bytes:
+            raise ValueError(f"stock bytes differ at {name} (+{off:#x})")
+        buf[off : off + len(new)] = new
+    tail = bytes.fromhex(doc["tail_hex"])
+    if not 0 < len(tail) <= TAIL_SIZE:
+        raise ValueError(f"tail size {len(tail)} outside 1..{TAIL_SIZE}")
+    image = fix_dongle_checksums(buf)
+    if check_hash and sha256(image + tail) != doc.get("patched_sha256"):
+        raise ValueError("patched dongle image does not match the patch file's patched_sha256")
+    return image, tail
+
+
+def without_patches(app: bytes) -> bytes:
+    """Undo everything this tool (or an older version of it) patches, to recognize v1.06."""
+    buf = bytearray(app)
+    if buf[PATCH_OFF : PATCH_OFF + 2] == PATCH_125HZ_INSN:
+        buf[PATCH_OFF : PATCH_OFF + 2] = STOCK_INSN
+    for off, (old, new) in STICK_PATCHES.items():
+        if buf[off : off + len(new)] == new:
+            buf[off : off + len(old)] = old
+    for off, stock_bytes in RF_HOOKS.values():
+        buf[off : off + len(stock_bytes)] = stock_bytes
+    try:
+        return fix_dongle_checksums(buf)
+    except ValueError:
+        return app
 
 
 def load_stock_from_file(path: Path) -> bytes:
@@ -235,8 +297,8 @@ def open_boot_dongle(auto_enter: bool) -> ub.BootPad:
 
 
 def check_installed_app(app: bytes, stock: bytes, force: bool) -> None:
-    """Refuse to replace anything but v1.06 (stock or 125 Hz) unless forced."""
-    if app in (stock, build_125hz_image(stock)):
+    """Refuse to replace anything but v1.06 (stock or any patch combination) unless forced."""
+    if app == stock or without_patches(app) == stock:
         return
     msg = f"installed app (SHA-256 {sha256(app)}) is not stock or patched v1.06"
     if not force:
@@ -248,13 +310,13 @@ def check_installed_app(app: bytes, stock: bytes, force: bool) -> None:
 
 
 def write_sector_data(pad: ub.BootPad, addr: int, data: bytes) -> None:
+    """Program an erased sector. The chunk with the image checksums goes last, so an interrupted write
+    never leaves an app that the bootloader accepts without its tail code."""
     if not (APP_START <= addr and addr + len(data) <= ERASE_END):
         raise ValueError(f"refusing to write out-of-bounds range [{addr:#x}, {addr+len(data):#x})")
-    off = 0
-    while off < len(data):
-        chunk = data[off : off + ub.WRITE_CHUNK]
-        pad.write_chunk(addr + off, chunk)
-        off += len(chunk)
+    offs = range(0, len(data), ub.WRITE_CHUNK)
+    for off in sorted(offs, key=lambda o: addr + o <= CHECKSUM_ADDR < addr + o + ub.WRITE_CHUNK):
+        pad.write_chunk(addr + off, data[off : off + ub.WRITE_CHUNK])
 
 
 def expected_sector(image: bytes, addr: int) -> bytes:
@@ -287,14 +349,34 @@ def main(argv: list[str] | None = None) -> int:
         "--out",
         type=Path,
         default=None,
-        help="Optional path to write the target 40448-byte image",
+        help="Optional path to write the target 40448-byte image (plus the --rf-patch tail)",
     )
     ap.add_argument(
         "--force",
         action="store_true",
         help="Replace the installed app even if it is not v1.06 (recovery after an interrupted flash)",
     )
+    ap.add_argument(
+        "--rf-patch",
+        type=Path,
+        default=None,
+        help="also apply the combined stick + IMU packet patch (dist/u2w-dongle-v1.06-combined-rf.patch.json); "
+        "only useful with the patched controller firmware",
+    )
     args = ap.parse_args(argv)
+
+    if args.rf_patch and args.restore:
+        raise SystemExit("--rf-patch and --restore cannot be combined")
+    if args.rf_patch and not args.rf_patch.is_file():
+        raise SystemExit(f"--rf-patch file not found: {args.rf_patch}")
+    rf_doc = json.loads(args.rf_patch.read_text()) if args.rf_patch else None
+
+    def build_target(stock_image: bytes) -> tuple[bytes, bytes]:
+        if args.restore:
+            return stock_image, b""
+        if rf_doc is not None:
+            return build_rf_image(stock_image, rf_doc)
+        return build_125hz_image(stock_image), b""
 
     if args.stock is not None and not args.stock.is_file():
         raise SystemExit(f"--stock file not found: {args.stock}")
@@ -327,17 +409,19 @@ def main(argv: list[str] | None = None) -> int:
         print("--execute reads and verifies stock v1.06 from the dongle's own staging slot (0x13000).")
 
     if stock is not None:
-        target = stock if args.restore else build_125hz_image(stock)
+        target, tail = build_target(stock)
         mode_label = "stock v1.06 (62.5 Hz)" if args.restore else "patched v1.06 (125 Hz Switch)"
+        if tail:
+            mode_label += f" + combined RF packets ({len(tail)}-byte tail at {APP_END:#x})"
         print(f"Stock source : {stock_src}")
         print(f"Target image : {mode_label}")
-        print(f"Target SHA256: {sha256(target)}")
+        print(f"Target SHA256: {sha256(target + tail)}")
         diff_offs = [i for i in range(IMAGE_SIZE) if target[i] != stock[i]]
         print(f"Diff vs stock: {len(diff_offs)} bytes")
         for i in diff_offs:
             print(f"  +0x{i:04x} (flash 0x{APP_START+i:05x}): 0x{stock[i]:02x} -> 0x{target[i]:02x}")
         if args.out:
-            args.out.write_bytes(target)
+            args.out.write_bytes(target + tail)
             print(f"Wrote image to {args.out}")
 
     if not args.execute:
@@ -362,9 +446,9 @@ def main(argv: list[str] | None = None) -> int:
             backup_path = Path("backups/u2w-dongle-v1.06-stock.bin")
             backup_path.parent.mkdir(parents=True, exist_ok=True)
             backup_path.write_bytes(stock)
-            target = stock if args.restore else build_125hz_image(stock)
+            target, tail = build_target(stock)
             if args.out:
-                args.out.write_bytes(target)
+                args.out.write_bytes(target + tail)
                 print(f"Wrote image to {args.out}")
 
         installed = pad.read_range(APP_START, ERASE_END - APP_START)
@@ -373,7 +457,7 @@ def main(argv: list[str] | None = None) -> int:
         # Compare each sector in 0x5000..0xF000 against current flash; only touch dirty sectors
         dirty_sectors: list[tuple[int, bytes]] = []
         for addr in range(APP_START, ERASE_END, SECTOR_SIZE):
-            want = expected_sector(target, addr)
+            want = expected_sector(target + tail, addr)
             off = addr - APP_START
             if installed[off : off + SECTOR_SIZE] != want:
                 dirty_sectors.append((addr, want))
@@ -394,7 +478,10 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  Verifying 0x{addr:05x}...", flush=True)
                 got = pad.read_range(addr, SECTOR_SIZE)
                 if got != want:
-                    raise RuntimeError(f"verification failed at sector 0x{addr:05x}")
+                    raise RuntimeError(
+                        f"verification failed at sector 0x{addr:05x}; keep the dongle plugged in and rerun "
+                        "with --restore --execute --force"
+                    )
 
         print("All sectors verified! Unplug and replug the dongle to boot the new firmware.")
     finally:
