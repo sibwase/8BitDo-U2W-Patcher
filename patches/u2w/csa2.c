@@ -659,7 +659,9 @@ int s2_rf_stick_tx_hook(uint32_t type, const void *buf, uint32_t len, uint32_t a
 #endif
 #define S2_WM_TICK()     ((uint16_t)(REG_SYSTEM_TICK >> 10))   /* 15625 Hz, wraps after 4.19 s */
 
+#ifdef SW1_MODE
 static void s2_usb_ep_bufs(void);
+#endif
 
 static void s2_wired_set_mode(uint8_t mode) {
     if (mode == USB_MODE_SWITCH) S2_WIRED_BEGIN();
