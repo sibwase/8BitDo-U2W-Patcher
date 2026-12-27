@@ -169,6 +169,25 @@
           <button id="restore-btn" class="btn danger job" type="button">Restore Stock v1.10</button>
         </div>
       </section>
+
+      <section class="card step-card">
+        <div class="card-head">
+          <h2>2.4G Dongle — 125 Hz Switch Pro</h2>
+          <span class="pill">Optional · 0x6013 v1.06</span>
+        </div>
+        <p class="muted" id="dongle-note">Patches the 2.4G USB receiver (<code>2dc8:6013</code>, stock v1.06) from 62.5 Hz to 125 Hz Switch Pro polling. Power off the controller so the dongle is idle. Does not flash the controller.</p>
+        <div class="chips" id="dongle-chips" hidden></div>
+        <label class="check-row" for="dongle-force">
+          <input type="checkbox" id="dongle-force">
+          <span>Allow recovery if installed app is not v1.06 (uses verified staging copy)</span>
+        </label>
+        <div class="actions">
+          <button id="dongle-connect-btn" class="btn secondary" type="button">Connect Dongle</button>
+          <button id="dongle-install-btn" class="btn primary" type="button" disabled>Install 125 Hz Patch</button>
+          <button id="dongle-restore-btn" class="btn ghost" type="button" disabled>Restore Stock (62.5 Hz)</button>
+        </div>
+        <p class="muted sm safety-note">Updates only changed sectors in <code>[0x5000, 0xf000)</code>. Bootloader, staging backup (<code>0x12000..0x1ce00</code>), and pairing records stay untouched.</p>
+      </section>
     </div>
 
     <div id="panel-tuning" role="tabpanel" aria-labelledby="tab-btn-tuning" hidden>
@@ -476,7 +495,7 @@
           <p>All flashing operations mirror the Python tools in the repository:</p>
           <ul>
             <li><code>python3 tools/flash.py --variant switch1 --xbox elite-legacy --home-ring 100 --execute</code></li>
-            <li><code>python3 tools/u2w_dongle_flash.py --execute</code> — U2W 2.4 GHz dongle (<code>0x6013</code>, v1.06) 125 Hz Switch Pro CLI tool.</li>
+            <li><code>python3 tools/u2w_dongle_flash.py --execute</code> — U2W 2.4 GHz dongle (<code>0x6013</code>, v1.06) 125 Hz Switch Pro patch (also available on the Firmware tab).</li>
             <li><code>python3 tools/u2bt_ctrl_flash.py</code> and <code>python3 tools/u2bt_flash.py</code> — U2BT controller and 2.4 GHz dongle CLI tools.</li>
           </ul>
           <p>Unofficial open-source project under the MIT License. Not affiliated with 8BitDo. No proprietary firmware is hosted or distributed by this site.</p>

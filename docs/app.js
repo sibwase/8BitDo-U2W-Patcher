@@ -6,6 +6,15 @@ import {
   BOOTLOADER_SHA256,
   BOOT_PID,
   BootPadWebHID,
+  DONGLE_APP_PID,
+  DONGLE_APP_START,
+  DONGLE_BOOTLOADER_SHA256,
+  DONGLE_ERASE_END,
+  DONGLE_IMAGE_SIZE,
+  DONGLE_LOGICAL_PID,
+  DONGLE_METADATA_START,
+  DONGLE_STAGING_START,
+  DONGLE_STOCK_IMAGE_SHA256,
   ERASE_END,
   FULL_FLASH_SIZE,
   IMAGE_SIZE,
@@ -19,13 +28,16 @@ import {
   VID,
   WRITE_CHUNK,
   applyPatchObject,
+  buildDongle125HzImage,
   bytesEqual,
   bytesToHex,
   decodeHomeRingCfg,
   detectControllerMode,
   detectInstalledConfig,
+  expectedDongleSectorBytes,
   expectedSectorBytes,
   isAllBytes,
+  jumpDongleToBootloader,
   loadStockImage,
   parseHomeRingOption,
   parseMotionReport,
@@ -96,6 +108,8 @@ const CIRC_BINS = 72;
 
 const state = {
   pad: null,
+  donglePad: null,
+  dongleInfo: null,
   tunePad: null,
   tuneInfo: null,
   tunePreviewPct: 100,
@@ -272,6 +286,185 @@ function setBusy(busy) {
   $("read-btn").disabled = busy || !state.pad;
   $("tune-connect-btn").disabled = busy || !("hid" in navigator);
   syncTuneButtons();
+  syncDongleButtons();
+}
+
+function syncDongleButtons() {
+  const noHid = !("hid" in navigator);
+  $("dongle-connect-btn").disabled = state.busy || noHid;
+  $("dongle-force").disabled = state.busy;
+  const info = state.dongleInfo;
+  const ready = !state.busy && Boolean(state.donglePad && info && info.pid === DONGLE_LOGICAL_PID && info.bootSha === DONGLE_BOOTLOADER_SHA256 && info.metaOk && info.stagingOk);
+  $("dongle-install-btn").disabled = !ready || info?.mode === "125hz";
+  $("dongle-restore-btn").disabled = !ready || info?.mode === "stock";
+}
+
+function renderDongleInfo() {
+  const chips = $("dongle-chips");
+  const note = $("dongle-note");
+  const info = state.dongleInfo;
+  if (!info) {
+    chips.hidden = true;
+    chips.innerHTML = "";
+    note.innerHTML = "Patches the 2.4G USB receiver (<code>2dc8:6013</code>, stock v1.06) from 62.5 Hz to 125 Hz Switch Pro polling. Power off the controller so the dongle is idle. Does not flash the controller.";
+    syncDongleButtons();
+    return;
+  }
+  chips.hidden = false;
+  chips.innerHTML = "";
+  addChip(chips, `PID 0x${info.pid.toString(16).padStart(4, "0")}`, info.pid === DONGLE_LOGICAL_PID ? "ok" : "warn");
+  addChip(chips, info.bootSha === DONGLE_BOOTLOADER_SHA256 ? "Bootloader OK" : "Bootloader mismatch", info.bootSha === DONGLE_BOOTLOADER_SHA256 ? "ok" : "warn");
+  addChip(chips, info.metaOk ? "Metadata OK" : "Update pending", info.metaOk ? "ok" : "warn");
+  addChip(chips, info.stagingOk ? "Staging v1.06 OK" : "Staging mismatch", info.stagingOk ? "ok" : "warn");
+  if (info.mode === "125hz") {
+    addChip(chips, "125 Hz Switch Pro", "ok");
+    note.textContent = "Dongle already runs the 125 Hz Switch Pro patch. Unplug and replug if it is still in bootloader mode.";
+  } else if (info.mode === "stock") {
+    addChip(chips, "Stock v1.06 (62.5 Hz)", "");
+    note.textContent = "Verified stock v1.06 dongle ready for the 125 Hz Switch Pro patch.";
+  } else {
+    addChip(chips, "Other firmware", "warn");
+    note.textContent = "Installed app is not stock or patched v1.06. Enable recovery only if recovering an interrupted flash.";
+  }
+  syncDongleButtons();
+}
+
+async function readDongleState() {
+  if (!state.donglePad) throw new Error("Connect dongle first");
+  setStatus("Reading 2.4G dongle", "busy", 0);
+  const pid = await state.donglePad.identify();
+  log(`dongle identify: logical PID 0x${pid.toString(16).padStart(4, "0")}`);
+  if (pid === LOGICAL_PID) {
+    throw new Error("Connected device is the controller (0x6012). Use Connect Bootloader above.");
+  }
+  if (pid !== DONGLE_LOGICAL_PID) {
+    throw new Error(`Unsupported dongle PID 0x${pid.toString(16).padStart(4, "0")} (expected 0x6013)`);
+  }
+
+  const total = DONGLE_APP_START + METADATA_LEN + DONGLE_IMAGE_SIZE + (DONGLE_ERASE_END - DONGLE_APP_START);
+  let done = 0;
+
+  const boot = await state.donglePad.readRange(0, DONGLE_APP_START, (d) => {
+    setStatus("Reading dongle bootloader", "busy", ((done + d) / total) * 100);
+  });
+  done += DONGLE_APP_START;
+  const bootSha = await sha256Hex(boot);
+  log(`dongle bootloader SHA-256: ${bootSha}`);
+
+  const meta = await state.donglePad.readRange(DONGLE_METADATA_START, METADATA_LEN);
+  done += METADATA_LEN;
+  let metaOk = true;
+  let metaMsg = "OK";
+  try {
+    validateUpdateMetadata(meta, DONGLE_METADATA_START);
+  } catch (err) {
+    metaOk = false;
+    metaMsg = err.message;
+  }
+
+  const stock = await state.donglePad.readRange(DONGLE_STAGING_START, DONGLE_IMAGE_SIZE, (d) => {
+    setStatus("Reading dongle staging copy", "busy", ((done + d) / total) * 100);
+  });
+  done += DONGLE_IMAGE_SIZE;
+  const stagingSha = await sha256Hex(stock);
+  const stagingOk = stagingSha === DONGLE_STOCK_IMAGE_SHA256;
+  log(`dongle staging SHA-256: ${stagingSha}`);
+
+  const installed = await state.donglePad.readRange(DONGLE_APP_START, DONGLE_ERASE_END - DONGLE_APP_START, (d) => {
+    setStatus("Reading dongle app", "busy", ((done + d) / total) * 100);
+  });
+  const curApp = installed.slice(0, DONGLE_IMAGE_SIZE);
+  const curSha = await sha256Hex(curApp);
+  log(`dongle app SHA-256: ${curSha}`);
+
+  let target125 = null;
+  let target125Sha = null;
+  let mode = "other";
+  if (stagingOk) {
+    target125 = await buildDongle125HzImage(stock);
+    target125Sha = await sha256Hex(target125);
+    if (curSha === target125Sha) mode = "125hz";
+    else if (curSha === DONGLE_STOCK_IMAGE_SHA256) mode = "stock";
+  }
+
+  state.dongleInfo = { pid, bootSha, metaOk, metaMsg, stagingOk, stock, installed, curSha, target125, target125Sha, mode };
+  renderDongleInfo();
+  setStatus("Dongle ready", "ok", null);
+  return state.dongleInfo;
+}
+
+async function runDongleFlash(isRestore) {
+  const info = state.dongleInfo || await readDongleState();
+  if (info.pid !== DONGLE_LOGICAL_PID) throw new Error(`Wrong dongle PID 0x${info.pid.toString(16)}`);
+  if (info.bootSha !== DONGLE_BOOTLOADER_SHA256) throw new Error("Dongle bootloader SHA-256 mismatch — aborting");
+  if (!info.metaOk) throw new Error(info.metaMsg);
+  if (!info.stagingOk || !info.target125) {
+    throw new Error("Dongle staging slot 0x13000 does not match stock v1.06 — aborting");
+  }
+  const force = $("dongle-force").checked;
+  if (info.mode === "other" && !force) {
+    throw new Error("Installed dongle app is not v1.06 (stock or 125 Hz). Enable recovery checkbox only if recovering an interrupted flash.");
+  }
+
+  const target = isRestore ? info.stock : info.target125;
+  const dirty = [];
+  for (let addr = DONGLE_APP_START; addr < DONGLE_ERASE_END; addr += SECTOR_SIZE) {
+    const want = expectedDongleSectorBytes(target, addr);
+    const off = addr - DONGLE_APP_START;
+    if (!bytesEqual(info.installed.subarray(off, off + SECTOR_SIZE), want)) {
+      dirty.push({ addr, want });
+    }
+  }
+  if (dirty.length === 0) {
+    log("Dongle flash already matches target image; nothing to write.");
+    setStatus("Dongle already up to date", "ok", null);
+    return;
+  }
+
+  const actionLabel = isRestore ? "Restore stock v1.06 (62.5 Hz)?" : "Install 125 Hz Switch Pro patch?";
+  const ok = await showConfirm({
+    title: actionLabel,
+    body: `This will erase, write, and verify ${dirty.length} dongle sector(s) in [0x5000, 0xf000). Keep the 2.4G receiver plugged in.`,
+    chips: [
+      isRestore ? "62.5 Hz stock" : "125 Hz Switch Pro",
+      `${dirty.length} sector(s)`,
+      ...(force && info.mode === "other" ? ["Recovery"] : []),
+    ],
+    confirmLabel: isRestore ? "Restore Dongle" : "Install Patch",
+    danger: isRestore,
+  });
+  if (!ok) {
+    setStatus("Cancelled", "ok", null);
+    return;
+  }
+
+  for (let i = 0; i < dirty.length; i++) {
+    const { addr, want } = dirty[i];
+    const basePct = (i / dirty.length) * 100;
+    const span = 100 / dirty.length;
+    log(`dongle sector 0x${addr.toString(16)}: erasing`);
+    setStatus(`Erasing dongle 0x${addr.toString(16)}`, "busy", basePct);
+    await state.donglePad.eraseSector(addr);
+
+    let end = want.length;
+    while (end > 0 && want[end - 1] === 0xff) end--;
+    for (let off = 0; off < end; off += WRITE_CHUNK) {
+      await state.donglePad.writeChunk(addr + off, want.subarray(off, Math.min(end, off + WRITE_CHUNK)));
+      if ((off % (WRITE_CHUNK * 8)) === 0 || off + WRITE_CHUNK >= end) {
+        setStatus(`Writing dongle 0x${addr.toString(16)}`, "busy", basePct + (off / Math.max(1, end)) * span * 0.8);
+      }
+    }
+
+    const got = await state.donglePad.readRange(addr, SECTOR_SIZE);
+    if (!bytesEqual(got, want)) {
+      throw new Error(`Dongle verification failed at sector 0x${addr.toString(16)}`);
+    }
+    log(`dongle sector 0x${addr.toString(16)}: OK`);
+  }
+
+  await readDongleState();
+  log(`SUCCESS: ${dirty.length} dongle sector(s) flashed and verified. Unplug and replug the dongle.`);
+  setStatus("Dongle updated — unplug and replug", "ok", 100);
 }
 
 async function copyText(text, btn) {
@@ -668,6 +861,9 @@ async function readDeviceState({ quiet = false } = {}) {
   if (!quiet) setStatus("Reading controller info", "busy", 0);
   const pid = await state.pad.identify();
   log(`identify: logical PID 0x${pid.toString(16).padStart(4, "0")}`);
+  if (pid === DONGLE_LOGICAL_PID) {
+    throw new Error("Connected device is the 2.4G dongle (0x6013). Use the 2.4G Dongle card below.");
+  }
   if (pid !== LOGICAL_PID) {
     throw new Error(`Unsupported logical PID 0x${pid.toString(16).padStart(4, "0")} (expected 0x6012)`);
   }
@@ -2031,6 +2227,34 @@ function setupDialogsAndButtons() {
   $("install-btn").onclick = () => runJob(() => runPlan(false, true));
   $("restore-dry-btn").onclick = () => runJob(() => runPlan(true, false));
   $("restore-btn").onclick = () => runJob(() => runPlan(true, true));
+  $("dongle-connect-btn").onclick = () => runJob(async () => {
+    const devs = await navigator.hid.requestDevice({
+      filters: [
+        { vendorId: VID, productId: DONGLE_APP_PID },
+        { vendorId: VID, productId: BOOT_PID },
+      ],
+    });
+    if (!devs || devs.length === 0) return;
+    const dev = devs[0];
+    if (dev.productId === DONGLE_APP_PID) {
+      setStatus("Entering dongle bootloader", "busy", null);
+      const pid = await jumpDongleToBootloader(dev);
+      log(`Verified idle dongle PID 0x${pid.toString(16).padStart(4, "0")}; sent bootloader reboot command.`);
+      try { await dev.close(); } catch {}
+      setStatus("Dongle rebooted to 2dc8:3208 — click Connect Dongle again", "ok", null);
+      return;
+    }
+    if (state.donglePad) await state.donglePad.close();
+    state.donglePad = new BootPadWebHID(dev, {
+      minAddr: DONGLE_APP_START,
+      maxEnd: DONGLE_ERASE_END,
+    });
+    await state.donglePad.open();
+    log("Connected WebHID dongle bootloader 2dc8:3208");
+    await readDongleState();
+  });
+  $("dongle-install-btn").onclick = () => runJob(() => runDongleFlash(false));
+  $("dongle-restore-btn").onclick = () => runJob(() => runDongleFlash(true));
   $("download-patched-btn").onclick = () => runJob(async () => {
     const stock = await resolveStockBase();
     const doc = await fetchPatch(state.variant);
@@ -2163,6 +2387,14 @@ function setupDisconnectListener() {
       log("Bootloader disconnected");
       setStatus("Bootloader disconnected", "ok", null);
     }
+    if (state.donglePad && ev.device === state.donglePad.device) {
+      await state.donglePad.close();
+      state.donglePad = null;
+      state.dongleInfo = null;
+      renderDongleInfo();
+      log("Dongle bootloader disconnected");
+      setStatus("Dongle disconnected", "ok", null);
+    }
     if (state.motionDev && ev.device === state.motionDev) {
       await detachMotion();
       log("Motion sensor disconnected");
@@ -2187,6 +2419,7 @@ async function init() {
   if (!("hid" in navigator)) {
     $("nohid-banner").hidden = false;
     $("connect-btn").disabled = true;
+    $("dongle-connect-btn").disabled = true;
     $("tune-connect-btn").disabled = true;
     $("motion-connect-btn").disabled = true;
   }

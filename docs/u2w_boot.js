@@ -309,7 +309,7 @@ export function validateAndFixImage(candidate, stock, { fixSums = false } = {}) 
   return out;
 }
 
-export function validateUpdateMetadata(meta) {
+export function validateUpdateMetadata(meta, start = METADATA_START) {
   if (meta.length !== METADATA_LEN) {
     throw new Error(`Update metadata length ${meta.length} != ${METADATA_LEN}`);
   }
@@ -325,8 +325,9 @@ export function validateUpdateMetadata(meta) {
   }
   const pending = readU32LE(meta, 0x18);
   if (pending === PENDING_UPDATE_MAGIC) {
+    const end = start + METADATA_LEN;
     throw new Error(
-      "A staged firmware update is pending in [0x31000, 0x31034) and would overwrite the app on reboot. Boot normally once to let it complete first."
+      `A staged firmware update is pending in [0x${start.toString(16)}, 0x${end.toString(16)}) and would overwrite the app on reboot. Boot normally once to let it complete first.`
     );
   }
   if (pending !== 0) {
@@ -832,10 +833,12 @@ export function parseBootReply(reply, echo, { addr = 0, length = 0 } = {}) {
 }
 
 export class BootPadWebHID {
-  constructor(device, { timeoutMs = 2000, retries = 3 } = {}) {
+  constructor(device, { timeoutMs = 2000, retries = 3, minAddr = APP_START, maxEnd = ERASE_END } = {}) {
     this.device = device;
     this.timeoutMs = timeoutMs;
     this.retries = retries;
+    this.minAddr = minAddr;
+    this.maxEnd = maxEnd;
     this._queue = [];
     this._waiter = null;
     this._onInputReport = (ev) => {
@@ -947,14 +950,14 @@ export class BootPadWebHID {
   }
 
   async eraseSector(addr) {
-    if (addr < APP_START || addr >= ERASE_END || addr % SECTOR_SIZE !== 0) {
+    if (addr < this.minAddr || addr >= this.maxEnd || addr % SECTOR_SIZE !== 0) {
       throw new Error(`Refusing to erase out-of-bounds sector 0x${addr.toString(16)}`);
     }
     await this.command(CMD_ERASE, { addr, length: 0, totalLen: SECTOR_SIZE, timeoutMs: 10000, retries: 1 });
   }
 
   async writeChunk(addr, data) {
-    if (addr < APP_START || addr + data.length > ERASE_END) {
+    if (addr < this.minAddr || addr + data.length > this.maxEnd) {
       throw new Error(`Refusing to write out-of-bounds range [0x${addr.toString(16)}, 0x${(addr + data.length).toString(16)})`);
     }
     if (data.length < 1 || data.length > WRITE_CHUNK) {
@@ -968,6 +971,142 @@ export class BootPadWebHID {
       timeoutMs: 2000,
       retries: 1,
     });
+  }
+}
+
+// ============================================================================
+// U2W 2.4G Dongle (PID 0x6013, stock v1.06) 125 Hz Switch Pro patch helpers
+// Mirrors tools/u2w_dongle_flash.py safety invariants exactly.
+// ============================================================================
+
+export const DONGLE_APP_PID = 0x6013;
+export const DONGLE_LOGICAL_PID = 0x6013;
+export const DONGLE_APP_START = 0x5000;
+export const DONGLE_IMAGE_SIZE = 0x9e00;
+export const DONGLE_APP_END = DONGLE_APP_START + DONGLE_IMAGE_SIZE;
+export const DONGLE_ERASE_END = (DONGLE_APP_END + SECTOR_SIZE - 1) & -SECTOR_SIZE; // 0xf000
+export const DONGLE_STAGING_START = 0x13000;
+export const DONGLE_METADATA_START = 0x12000;
+export const DONGLE_BOOTLOADER_SHA256 =
+  "20b9904986708ffae77491630faa24a5fb98ef073cdb557488a82be05e9ce5e7";
+export const DONGLE_STOCK_IMAGE_SHA256 =
+  "e5bc101ea9b9f1c970a7fbffe4a92261400ad49cbdb58d4190d08a6fd404b3fe";
+export const DONGLE_PATCH_OFF = 0x51f4;
+export const DONGLE_STOCK_INSN = new Uint8Array([0x0a, 0xb1]); // tadds r1, #10 (16 ms / 62.5 Hz)
+export const DONGLE_PATCH_125HZ_INSN = new Uint8Array([0x08, 0xb1]); // tadds r1, #8 (8 ms / 125 Hz)
+export const DONGLE_APP_REPORT_OUT = 0x81;
+export const DONGLE_APP_REPORT_IN = 0x02;
+
+export function fixDongleChecksums(candidate) {
+  const out = new Uint8Array(candidate);
+  if (out.length !== DONGLE_IMAGE_SIZE) {
+    throw new Error(`Dongle image size 0x${out.length.toString(16)} != 0x${DONGLE_IMAGE_SIZE.toString(16)}`);
+  }
+  if (out[0x08] !== 0x4b || out[0x09] !== 0x4e || out[0x0a] !== 0x4c || out[0x0b] !== 0x54) {
+    throw new Error("Missing KNLT magic at +0x08");
+  }
+  const pid = readU16LE(out, 0x1c);
+  if (pid !== DONGLE_LOGICAL_PID) {
+    throw new Error(`Dongle PID 0x${pid.toString(16).padStart(4, "0")} != 0x${DONGLE_LOGICAL_PID.toString(16)}`);
+  }
+  const sz = readU32LE(out, 0x18);
+  if (sz !== 0x9d74) {
+    throw new Error(`Unexpected Telink size 0x${sz.toString(16)} (expected 0x9d74)`);
+  }
+  const crc = (crc32(out, 0, sz - 4) ^ 0xffffffff) >>> 0;
+  writeU32LE(out, sz - 4, crc);
+  let byteSum = 0;
+  for (let i = 0; i < sz - 4; i++) {
+    byteSum = (byteSum + out[i]) >>> 0;
+  }
+  writeU32LE(out, sz, byteSum);
+  return out;
+}
+
+export async function buildDongle125HzImage(stock) {
+  const gotSha = await sha256Hex(stock);
+  if (gotSha !== DONGLE_STOCK_IMAGE_SHA256) {
+    throw new Error(`Dongle stock image SHA-256 ${gotSha} != expected ${DONGLE_STOCK_IMAGE_SHA256}`);
+  }
+  if (!bytesEqual(stock.subarray(DONGLE_PATCH_OFF, DONGLE_PATCH_OFF + 2), DONGLE_STOCK_INSN)) {
+    throw new Error(
+      `Unexpected dongle instruction at +0x${DONGLE_PATCH_OFF.toString(16)}: ${bytesToHex(stock.subarray(DONGLE_PATCH_OFF, DONGLE_PATCH_OFF + 2))}`
+    );
+  }
+  const buf = new Uint8Array(stock);
+  buf.set(DONGLE_PATCH_125HZ_INSN, DONGLE_PATCH_OFF);
+  return fixDongleChecksums(buf);
+}
+
+export function expectedDongleSectorBytes(image, addr) {
+  const off = addr - DONGLE_APP_START;
+  if (off < 0 || addr % SECTOR_SIZE !== 0) {
+    throw new Error(`Invalid dongle sector address 0x${addr.toString(16)}`);
+  }
+  const progLen = Math.min(SECTOR_SIZE, Math.max(0, image.length - off));
+  const out = new Uint8Array(SECTOR_SIZE);
+  out.fill(0xff);
+  out.set(image.subarray(off, off + progLen), 0);
+  return out;
+}
+
+export function buildDongleJumpBootPacket() {
+  // Verified from dongle app 0xc1a0..0xc1c8: writes 0x5a to analog reg 0x3c and reboots to 2dc8:3208.
+  const pkt = new Uint8Array(63);
+  pkt[0] = 0x05;
+  pkt[1] = 0x00;
+  pkt[2] = 0x51;
+  pkt[3] = 0x00;
+  return pkt;
+}
+
+export function parseDongleIdentifyReply(reportId, data) {
+  let body = data;
+  if (reportId === 0 && body.length > 0 && body[0] === DONGLE_APP_REPORT_IN) {
+    body = body.subarray(1);
+  } else if (reportId !== DONGLE_APP_REPORT_IN) {
+    return null;
+  }
+  if (body.length < 19 || body[0] !== CLASS) {
+    return null;
+  }
+  return readU16LE(body, 17);
+}
+
+export async function jumpDongleToBootloader(device, { timeoutMs = 1500 } = {}) {
+  if (!device.opened) await device.open();
+  let waiter = null;
+  const onReport = (ev) => {
+    const bytes = new Uint8Array(ev.data.buffer, ev.data.byteOffset, ev.data.byteLength);
+    const pid = parseDongleIdentifyReply(ev.reportId, bytes);
+    if (pid !== null && waiter) {
+      const done = waiter;
+      waiter = null;
+      done(pid);
+    }
+  };
+  device.addEventListener("inputreport", onReport);
+  try {
+    const pidPromise = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        waiter = null;
+        reject(new Error("Timed out waiting for 2.4G dongle CMD_IDENTIFY reply. Turn off the controller so the dongle is idle."));
+      }, timeoutMs);
+      waiter = (pid) => {
+        clearTimeout(timer);
+        resolve(pid);
+      };
+    });
+    const idPkt = buildBootPacket(CMD_IDENTIFY, { length: 0 }).subarray(0, 63);
+    await device.sendReport(DONGLE_APP_REPORT_OUT, idPkt);
+    const pid = await pidPromise;
+    if (pid !== DONGLE_LOGICAL_PID) {
+      throw new Error(`Refusing to reboot unexpected logical PID 0x${pid.toString(16).padStart(4, "0")} (expected 0x6013).`);
+    }
+    await device.sendReport(DONGLE_APP_REPORT_OUT, buildDongleJumpBootPacket());
+    return pid;
+  } finally {
+    device.removeEventListener("inputreport", onReport);
   }
 }
 

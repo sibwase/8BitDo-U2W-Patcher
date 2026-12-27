@@ -47,10 +47,16 @@ jobs:
             HOME_RING_PWM_PERIOD,
             IMAGE_SIZE,
             METADATA_LEN,
+            DONGLE_APP_START,
+            DONGLE_IMAGE_SIZE,
+            DONGLE_LOGICAL_PID,
+            DONGLE_METADATA_START,
+            DONGLE_PATCH_OFF,
             U2T_CMD_GET_INFO,
             U2T_CMD_SET_HOME_RING,
             U2T_REPORT_IN,
             buildBootPacket,
+            buildDongleJumpBootPacket,
             buildTunePacket,
             crc16Modbus,
             crc32,
@@ -58,8 +64,11 @@ jobs:
             detectControllerMode,
             detectInstalledConfig,
             encodeHomeRingCfg,
+            expectedDongleSectorBytes,
             expectedSectorBytes,
+            fixDongleChecksums,
             parseBootReply,
+            parseDongleIdentifyReply,
             parseHomeRingOption,
             parseMotionReport,
             parseTuneReply,
@@ -136,6 +145,22 @@ jobs:
           }
           const r = buildBootPacket(CMD_READ, { addr: 0x5000, length: 46 });
           if (r[13] !== 0x00 || r[14] !== 0x50) throw new Error("read addr");
+          // Smoke-test U2W 2.4G dongle helpers.
+          const dImg = new Uint8Array(DONGLE_IMAGE_SIZE);
+          dImg.set([0x4b, 0x4e, 0x4c, 0x54], 0x08);
+          dImg[0x18] = 0x74; dImg[0x19] = 0x9d;
+          dImg[0x1c] = DONGLE_LOGICAL_PID & 0xff; dImg[0x1d] = (DONGLE_LOGICAL_PID >>> 8) & 0xff;
+          dImg[DONGLE_PATCH_OFF] = 0x08; dImg[DONGLE_PATCH_OFF + 1] = 0xb1;
+          const dFixed = fixDongleChecksums(dImg);
+          const dCrc = (dFixed[0x9d70] | (dFixed[0x9d71] << 8) | (dFixed[0x9d72] << 16) | (dFixed[0x9d73] << 24)) >>> 0;
+          if (dCrc !== ((crc32(dFixed, 0, 0x9d70) ^ 0xffffffff) >>> 0)) throw new Error("dongle crc");
+          const dSec = expectedDongleSectorBytes(dFixed, DONGLE_APP_START);
+          if (dSec.length !== 0x1000 || dSec[0x08] !== 0x4b) throw new Error("dongle sector");
+          const dJump = buildDongleJumpBootPacket();
+          if (dJump.length !== 63 || dJump[0] !== 0x05 || dJump[2] !== 0x51) throw new Error("dongle jump");
+          const dIdReply = new Uint8Array(63); dIdReply[0] = 0x05; dIdReply[17] = 0x13; dIdReply[18] = 0x60;
+          if (parseDongleIdentifyReply(0x02, dIdReply) !== DONGLE_LOGICAL_PID) throw new Error("dongle identify");
+          validateUpdateMetadata(new Uint8Array(METADATA_LEN).fill(0xff), DONGLE_METADATA_START);
           if (crc16Modbus(new Uint8Array([0x01, 0x02])) === 0) throw new Error("crc16");
           if (crc32(new Uint8Array([0x31, 0x32, 0x33])) === 0) throw new Error("crc32");
           console.log("WebHID u2w_boot.js smoke checks passed.");
