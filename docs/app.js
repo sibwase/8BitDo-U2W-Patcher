@@ -380,7 +380,7 @@ function syncDongleButtons() {
   $("dongle-card")?.classList.toggle("is-inactive", noHid);
   const connectBtn = $("dongle-connect-btn");
   connectBtn.disabled = state.busy || noHid;
-  connectBtn.className = state.donglePad ? "btn secondary" : "btn warn";
+  connectBtn.className = state.donglePad ? "btn primary" : "btn warn";
   const rfToggle = $("dongle-rf-toggle");
   if (rfToggle) {
     rfToggle.disabled = state.busy || noHid;
