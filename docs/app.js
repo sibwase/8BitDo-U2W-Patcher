@@ -1569,7 +1569,7 @@ function mountGamepadLive(gp, modeName) {
         <div><div class="tg-row"><span>RT</span><span class="mono sm" id="test-rt-pct">0%</span></div><i><i id="test-rt"></i></i></div>
       </div>
       <div class="seen" id="test-seen">${state.gpControls.map((c) => `<span data-c="${c}">${CONTROL_LABELS[c] || c}</span>`).join("")}<span class="count-inline done-check" id="test-count" title="All controls checked" aria-label="All controls checked">✓</span></div>
-      <p class="res">PR, PL, L4, R4 work only in Stock / D-Input and Xbox Elite modes</p>
+      ${showPaddles ? "" : '<p class="res">PR, PL, L4, R4 work only in Stock / D-Input and Xbox Elite modes</p>'}
     </div>
   </div>`;
 
