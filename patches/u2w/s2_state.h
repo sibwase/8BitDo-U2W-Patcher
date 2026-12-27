@@ -362,6 +362,9 @@ void s2_save_bond_diagnostics(void);
 int  s2_l2cap_rx_tap(uint16_t conn_h, uint8_t *raw);
 void s2_phy_reset_1m(void);
 uint8_t s2_resolve_phy_update(uint8_t cur_phy, uint8_t central_to_pad, uint8_t pad_to_central);
+#ifdef HOST_TEST
+int s2_rf_stick_may_queue(uint32_t head, uint32_t tail, const volatile uint8_t *ring);
+#endif
 uint8_t csa2_select_channel(const uint8_t *chn_map, uint16_t counter, uint16_t chan_id);
 
 #endif /* S2_STATE_H */

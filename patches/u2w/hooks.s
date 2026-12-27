@@ -9,6 +9,11 @@ _hook_profile_leds:
     tjl     s2_profile_led_slot_hook
 #endif
 
+    .section .hook_rf_stick_tx, "ax"
+    .global _hook_rf_stick_tx
+_hook_rf_stick_tx:
+    tjl     s2_rf_stick_tx_hook
+
     .section .hook_bt_mac_init, "ax"
     .global _hook_bt_mac_init
 _hook_bt_mac_init:

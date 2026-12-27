@@ -227,7 +227,49 @@ static void test_characteristic_declarations(void) {
     assert(count == 20);
 }
 
+/* Ring of 4 x 20-byte slots starting at `tail`; types[] lists the queued packets, oldest first. */
+static int stick_may_queue(uint32_t tail, const uint8_t *types, uint32_t n) {
+    uint8_t ring[80];
+    memset(ring, 5, sizeof(ring)); /* stale stick packets everywhere: free slots must be ignored */
+    for (uint32_t i = 0; i < n; i++) ring[((tail + i) & 3u) * 20u] = types[i];
+    return s2_rf_stick_may_queue(tail + n, tail, ring);
+}
+
+static void test_rf_stick_queue(void) {
+    static const uint32_t tails[] = { 0u, 1u, 2u, 3u, 0xfffffffeu }; /* incl. index wrap */
+    for (unsigned t = 0; t < sizeof(tails) / sizeof(tails[0]); t++) {
+        uint32_t tail = tails[t];
+        /* Below the limit: always admitted */
+        assert(stick_may_queue(tail, (const uint8_t[]){ 0 }, 0));
+        assert(stick_may_queue(tail, (const uint8_t[]){ 5 }, 1));
+        assert(stick_may_queue(tail, (const uint8_t[]){ 6 }, 1));
+        /* At the limit with a stick packet queued: leave the room for IMU */
+        assert(!stick_may_queue(tail, (const uint8_t[]){ 5, 5 }, 2));
+        assert(!stick_may_queue(tail, (const uint8_t[]){ 5, 6 }, 2));
+        assert(!stick_may_queue(tail, (const uint8_t[]){ 6, 6, 5 }, 3));
+        /* Only IMU / control packets queued (weak link): buttons must still get a slot */
+        assert(stick_may_queue(tail, (const uint8_t[]){ 6, 6 }, 2));
+        assert(stick_may_queue(tail, (const uint8_t[]){ 6, 4, 6 }, 3));
+    }
+
+    /* Weak link: one packet leaves every 5 ms, IMU is pushed every 3 ms and always wins the race
+     * for a free slot. Stick packets must keep flowing. */
+    uint8_t ring[80] = { 0 };
+    uint32_t head = 0, tail = 0, sticks = 0;
+    for (uint32_t ms = 1; ms <= 1000u; ms++) {
+        if (ms % 5u == 0u && head != tail) tail++;
+        if (ms % 3u == 0u && head - tail < 4u) ring[(head++ & 3u) * 20u] = 6u;
+        if (s2_rf_stick_may_queue(head, tail, ring) && head - tail < 4u) {
+            ring[(head++ & 3u) * 20u] = 5u;
+            sticks++;
+        }
+    }
+    assert(sticks >= 40u);
+}
+
 int main(void) {
+    test_rf_stick_queue();
+    printf("PASS: 2.4G stick queue cap leaves room for IMU and never locks out buttons\n");
     memset(mock_bond_flash, 0xff, sizeof(mock_bond_flash));
 
     /* 1. The last byte of GATT RAM is reserved for the stock BT latch. */
@@ -1028,6 +1070,17 @@ int main(void) {
         s2_handle_command_bytes(0u, (const uint8_t[8]){ 0x07, 0x91, 0x01, 0x01, 0, 0, 0, 0 }, 8u);
         assert(bulk_calls == before && last_noti_buf[2] == 0x01u && last_noti_buf[4] == 0x10u &&
                last_noti_buf[5] == 0x78u);
+
+        /* Over BLE, 15/02 with transport 0 must not confirm the stored LTK, even with the Pair
+         * window open; otherwise any peer gets AES under the bond key of a block it chose. */
+        g_s2_test_state.have_ltk = S2_BOND_VALID;
+        g_s2_test_state.flags = S2_FLAG_PAIRING_OPEN;
+        s2_handle_command_bytes(0u, c1501, 22u);
+        assert(g_s2_test_state.pairing_stage == 1u);
+        last_noti_len = -1;
+        s2_handle_command_bytes(0u, c1502, 25u);
+        assert(last_noti_len == -1 && g_s2_test_state.pairing_stage == 0u);
+        g_s2_test_state.flags = 0u;
         printf("PASS: Wired Pro Controller 2 descriptors, USB framing, 03/0D init, split flash reply, "
                "retry & paced Report 0x09 + 30-byte motion verified!\n");
     }

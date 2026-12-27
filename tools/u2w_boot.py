@@ -72,6 +72,7 @@ HOME_RING_DEFAULT_WORD = (HOME_RING_PWM_PERIOD << 16) | HOME_RING_DEFAULT_DUTY_T
 
 # Authoritative Telink patch section layout shared by patches/build.py and apply_patch_file().
 PATCH_SECTIONS: list[tuple[str, int, int]] = [
+    (".hook_rf_stick_tx", 0x056BE, 4),
     (".hook_profile_leds", 0x057D4, 4),
     (".elite_stack_top", 0x050D4, 4),
     (".cave", CAVE_FLASH_START, CAVE_FLASH_END - CAVE_FLASH_START),
@@ -96,6 +97,7 @@ PATCH_SECTIONS: list[tuple[str, int, int]] = [
     (".hook_start_pairing", 0x0E174, 4),
     (".hook_batt_refresh", 0x0E1D0, 4),
     (".hook_elite_notify", 0x0E460, 4),
+    (".imu_poll_interval", 0x0E5BC, 4),
     (".hook_home_ring_blink_off", 0x0F54A, 12),
     (".hook_home_ring_blink_on", 0x0F566, 16),
     (".hook_home_ring_solid_off", 0x0F5CA, 4),
@@ -239,8 +241,8 @@ def atomic_write_bytes(path: Path, data: bytes, *, mode: int = 0o600) -> None:
         raise
 
 
-def validate_update_metadata(meta: bytes) -> None:
-    """Ensure bootloader update metadata at [0x31000, 0x31034) has no pending staged update."""
+def validate_update_metadata(meta: bytes, start: int = METADATA_START) -> None:
+    """Ensure bootloader update metadata (0x34 bytes read from `start`) has no pending staged update."""
     if len(meta) != METADATA_LEN:
         raise ValueError(f"update metadata length {len(meta)} != {METADATA_LEN}")
     if meta == b"\xff" * METADATA_LEN:
@@ -254,7 +256,7 @@ def validate_update_metadata(meta: bytes) -> None:
     pending = struct.unpack_from("<I", meta, 0x18)[0]
     if pending == PENDING_UPDATE_MAGIC:
         raise ValueError(
-            "a staged firmware update is pending in [0x31000, 0x31034) and would "
+            f"a staged firmware update is pending in [{start:#x}, {start + METADATA_LEN:#x}) and would "
             "overwrite the app on reboot; boot normally once to let it complete first"
         )
     if pending != 0:

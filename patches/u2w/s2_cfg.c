@@ -425,10 +425,7 @@ void u2w_rumble(uint8_t left, uint8_t right, uint8_t duration) {
     uint8_t raw = U2W_RUMBLE_RAM;
     if (raw & 0x80u) {
         uint8_t pct = raw & 0x7fu;
-        if (pct == 0u) {
-            left = 0u;
-            right = 0u;
-        } else if (pct < 100u) {
+        if (pct < 100u) {
             left = (uint8_t)(((uint32_t)left * pct * 656u) >> 16);
             right = (uint8_t)(((uint32_t)right * pct * 656u) >> 16);
         }

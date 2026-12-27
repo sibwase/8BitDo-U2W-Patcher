@@ -25,10 +25,15 @@ from u2w_boot import (  # noqa: E402
     validate_and_fix_image,
 )
 
-RELOCATED_SECTIONS = {".hook_profile_leds": 0x07D4, ".elite_stack_top": 0x00D4}
+RELOCATED_SECTIONS = {
+    ".hook_rf_stick_tx": 0x06BE,
+    ".hook_profile_leds": 0x07D4,
+    ".elite_stack_top": 0x00D4,
+}
 
 STOCK_HOOK_BYTES = {
     ".elite_stack_top": "00 80 84 00",
+    ".hook_rf_stick_tx": "00 90 4f 9e",  # tjl 0x1360 at RAM 0x06be (flash 0x56be)
     ".hook_usb_init": "03 90 89 9c",
     ".hook_usb_poll": "03 90 8a 9c",
     ".hook_usb_vbus": "03 90 27 9a",
@@ -45,6 +50,7 @@ STOCK_HOOK_BYTES = {
     ".hook_usb_ep6_rx": "fd 97 57 98",
     ".hook_usb_ep6_vendor": "fe 97 3e 9a",
     ".hook_batt_refresh": "ff 97 a8 9e",  # tjl 0xdf24 at 0xe1d0
+    ".imu_poll_interval": "c0 d4 01 00",  # 120000 ticks (7.5 ms / 133.3 Hz) at 0xe5bc
     ".hook_adv_enable": "08 90 99 98",  # tjl 0x15768 at 0xd632
     ".elite_name_ptr": "68 b4 01 00",
     ".elite_pnp_ptr": "4c b5 01 00",
@@ -118,6 +124,7 @@ STOCK_SYMS = {
     "stock_usb_out": 0x10EA0,
     "stock_usb_ep4_send": 0x10EF8,
     "stock_uart_request": 0x1045C,
+    "stock_rf_24g_tx": 0x01360,
     "stock_usb_ctrl_send": 0x13640,
     "stock_usb_setup": 0x1386C,
     "stock_usb_ep6_rx": 0x10C04,

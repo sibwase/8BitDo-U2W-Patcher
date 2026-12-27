@@ -22,6 +22,10 @@ SECTIONS
         *elite.o(.rodata .rodata.*)
     }
 
+    /* In relocated code: cap type-5 stick/button RF queue depth so IMU packets aren't starved. */
+    . = 0x000006be;
+    .hook_rf_stick_tx : { *(.hook_rf_stick_tx) }
+
     /* In relocated code: replace the profile LED index lookup for UART command 4. */
     . = 0x000007d4;
     .hook_profile_leds : { *(.hook_profile_leds) }
@@ -97,6 +101,9 @@ SECTIONS
     .hook_batt_refresh 0x0000e1d0 : { *(.hook_batt_refresh) }
 
     .hook_elite_notify 0x0000e460 : { *(.hook_elite_notify) }
+
+    /* Stock IMU poll interval literal (0xe5bc in 0xe528: 120000 -> 48000 = 3.0 ms / 333 Hz). */
+    .imu_poll_interval 0x0000e5bc : { LONG(48000) }
 
     /* Home Ring: five stock-v1.10 call sites, guarded byte-for-byte in build.py. */
     . = 0x0000f54a;

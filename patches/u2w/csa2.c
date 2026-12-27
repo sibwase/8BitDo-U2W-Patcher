@@ -95,6 +95,28 @@ uint8_t csa2_select_channel(const uint8_t *chn_map, uint16_t counter, uint16_t c
     return CSA2_REMAP_TABLE[idx];
 }
 
+/*
+ * May a type-5 stick/button packet join the 4-slot 2.4G RF TX ring?
+ * Normally only while fewer than RF_STICK_QUEUE_LIMIT packets of any type are queued, so fast
+ * stick motion leaves room for type-6 IMU packets. A stick packet is always admitted when none is
+ * queued yet: on a weak link IMU packets alone can hold the ring at the limit, and buttons must
+ * still get through. (Stock 0x1360 itself rejects a push when all 4 slots are taken.)
+ */
+#define RF_STICK_QUEUE_LIMIT 2u
+#define RF_RING_SLOTS        4u
+#define RF_RING_SLOT_SIZE    20u   /* byte 0 = packet type */
+#define RF_TYPE_STICK        5u
+#ifndef HOST_TEST
+static
+#endif
+int s2_rf_stick_may_queue(uint32_t head, uint32_t tail, const volatile uint8_t *ring) {
+    if ((uint32_t)(head - tail) < RF_STICK_QUEUE_LIMIT) return 1;
+    for (; tail != head; tail++) {
+        if (ring[(tail & (RF_RING_SLOTS - 1u)) * RF_RING_SLOT_SIZE] == RF_TYPE_STICK) return 0;
+    }
+    return 1;
+}
+
 #ifndef HOST_TEST
 
 /* Stock U2W v1.10 symbols resolved by link.ld */
@@ -132,6 +154,8 @@ extern int  elite_entry_notify(uint32_t conn, uint32_t handle, const uint8_t *va
 extern uint8_t stock_is_non_ble(void);
 /* Peer MCU UART request: cmd, payload, payload length, reply callback (Thumb address), arg. */
 extern int  stock_uart_request(uint8_t cmd, const uint8_t *payload, uint32_t len, const void *cb, uint32_t arg);
+/* 2.4G RF TX 4-slot ring buffer push (RAM 0x1360): head=0x8461d4, tail=0x8461d0. */
+extern int  stock_rf_24g_tx(uint32_t type, const void *buf, uint32_t len, uint32_t arg);
 #ifdef S2_BOND_DIAGNOSTICS
 extern uint8_t stock_profile_led_slot(void);
 #endif
@@ -596,6 +620,17 @@ void s2_24g_init_hook(void) {
     REG_24G_MODE = mode;
 }
 
+/* Hooked at RAM 0x06be (flash 0x56be, replaces `tjl 0x1360` for type-5 stick/button RF packets).
+ * Ring state: head=0x8461d4, tail=0x8461d0, slots=0x847034. Returning 0 takes stock's own
+ * queue-full path at 0x06c4, which retries with the latest stick/button state. */
+int s2_rf_stick_tx_hook(uint32_t type, const void *buf, uint32_t len, uint32_t arg) {
+    if (!s2_rf_stick_may_queue(REG32(0x008461d4u), REG32(0x008461d0u),
+                               (const volatile uint8_t *)0x00847034u)) {
+        return 0;
+    }
+    return stock_rf_24g_tx(type, buf, len, arg);
+}
+
 #ifndef S2_BOND_DIAGNOSTICS
 /* Wired USB D-Input (2dc8:6012) hooks.
  * Hold B while plugging in USB (cold boot or hot-plug) to enumerate as 34-byte
@@ -730,13 +765,14 @@ int s2_usb_vbus_hook(int update) {
 }
 
 /* Stock IMU poller 0xe528 (RAM task 0x408) asks the peer MCU for IMU data (UART cmd 0x17,
- * reply stored at 0x846d04 by callback 0xe4b5) every 7.5 ms in the BT switch position, but
- * skips it entirely in the 2.4G position while USB is active. Fill exactly that gap for the
- * wired D-Input / Switch latches, reusing stock's poll timestamp (0x845fa4) and peer-ready
- * flag (0x845f84). 0x846040 != 0 is stock's own 50 ms poller (0xe4dc), so leave it alone. */
+ * reply stored at 0x846d04 by callback 0xe4b5) every 3.0 ms (333 Hz, patched at 0xe5bc;
+ * stock was 7.5 ms / 133.3 Hz) in the BT switch position, but skips it entirely in the 2.4G
+ * position while USB is active. Fill exactly that gap for the wired D-Input / Switch latches,
+ * reusing stock's poll timestamp (0x845fa4) and peer-ready flag (0x845f84).
+ * 0x846040 != 0 is stock's own 50 ms poller (0xe4dc), so leave it alone. */
 static void s2_usb_imu_poll(void) {
     if (USB_REGS[12] && REG8(0x00846040u) == 0u && stock_is_non_ble() && REG8(0x00845f84u) == 1u &&
-        (uint32_t)(REG_SYSTEM_TICK - REG32(0x00845fa4u)) > 120000u) {
+        (uint32_t)(REG_SYSTEM_TICK - REG32(0x00845fa4u)) > 48000u) {
         REG32(0x00845fa4u) = REG_SYSTEM_TICK;
         stock_uart_request(0x17u, 0, 0u, (const void *)0x0000e4b5u, 0u);
     }
