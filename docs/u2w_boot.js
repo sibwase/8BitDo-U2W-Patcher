@@ -985,6 +985,8 @@ export const DONGLE_APP_START = 0x5000;
 export const DONGLE_IMAGE_SIZE = 0x9e00;
 export const DONGLE_APP_END = DONGLE_APP_START + DONGLE_IMAGE_SIZE;
 export const DONGLE_ERASE_END = (DONGLE_APP_END + SECTOR_SIZE - 1) & -SECTOR_SIZE; // 0xf000
+export const DONGLE_TAIL_SIZE = DONGLE_ERASE_END - DONGLE_APP_END; // 0x200
+export const DONGLE_CHECKSUM_ADDR = DONGLE_APP_START + 0x9d74;
 export const DONGLE_STAGING_START = 0x13000;
 export const DONGLE_METADATA_START = 0x12000;
 export const DONGLE_BOOTLOADER_SHA256 =
@@ -994,6 +996,24 @@ export const DONGLE_STOCK_IMAGE_SHA256 =
 export const DONGLE_PATCH_OFF = 0x51f4;
 export const DONGLE_STOCK_INSN = new Uint8Array([0x0a, 0xb1]); // tadds r1, #10 (16 ms / 62.5 Hz)
 export const DONGLE_PATCH_125HZ_INSN = new Uint8Array([0x08, 0xb1]); // tadds r1, #8 (8 ms / 125 Hz)
+export const DONGLE_RF_PATCH_FORMAT = "u2w-dongle-rf-patch-v1";
+// Switch-mode stick data: image offset -> { old, next } (12-bit pairs: 0x7f0 -> centre 0x800, range 0x7ff).
+const _DONGLE_STK = "f0077f";
+const _DONGLE_CTR = "000880";
+const _DONGLE_RNG = "fff77f";
+export const DONGLE_STICK_PATCHES = [
+  // SPI 0x603d: left max, centre, min; right centre, min, max
+  { off: 0x8145, old: hexToBytes(_DONGLE_STK.repeat(6)), next: hexToBytes(_DONGLE_RNG + _DONGLE_CTR + _DONGLE_RNG + _DONGLE_CTR + _DONGLE_RNG.repeat(2)) },
+  // Resting sticks in 0x21 subcommand replies
+  { off: 0x84d8, old: hexToBytes(_DONGLE_STK.repeat(2)), next: hexToBytes(_DONGLE_CTR.repeat(2)) },
+  // Initial 0x30 report
+  { off: 0x9d17, old: hexToBytes(_DONGLE_STK.repeat(2)), next: hexToBytes(_DONGLE_CTR.repeat(2)) },
+];
+// Optional combined 2.4G stick + IMU packet hooks (none in flash sector 0x5000).
+export const DONGLE_RF_HOOKS = {
+  hook_rx: { off: 0x12c4, stock: hexToBytes("ff97ce9c") },
+  hook_main: { off: 0x1536, stock: hexToBytes("23ec76bb") },
+};
 export const DONGLE_APP_REPORT_OUT = 0x81;
 export const DONGLE_APP_REPORT_IN = 0x02;
 
@@ -1035,7 +1055,97 @@ export async function buildDongle125HzImage(stock) {
   }
   const buf = new Uint8Array(stock);
   buf.set(DONGLE_PATCH_125HZ_INSN, DONGLE_PATCH_OFF);
+  for (const { off, old, next } of DONGLE_STICK_PATCHES) {
+    if (!bytesEqual(buf.subarray(off, off + old.length), old)) {
+      throw new Error(
+        `Unexpected dongle stick data at +0x${off.toString(16)}: ${bytesToHex(buf.subarray(off, off + old.length))}`
+      );
+    }
+    buf.set(next, off);
+  }
   return fixDongleChecksums(buf);
+}
+
+export function buildDongleLegacy125HzImage(stock) {
+  if (!bytesEqual(stock.subarray(DONGLE_PATCH_OFF, DONGLE_PATCH_OFF + 2), DONGLE_STOCK_INSN)) {
+    throw new Error("Unexpected dongle instruction for legacy 125 Hz image");
+  }
+  const buf = new Uint8Array(stock);
+  buf.set(DONGLE_PATCH_125HZ_INSN, DONGLE_PATCH_OFF);
+  return fixDongleChecksums(buf);
+}
+
+export async function buildDongleRfImage(stock, doc, checkHash = true) {
+  if (!doc || doc.format !== DONGLE_RF_PATCH_FORMAT) {
+    throw new Error(`Unsupported dongle RF patch format: ${doc?.format}`);
+  }
+  const stockSha = await sha256Hex(stock);
+  if (doc.base_image_sha256 !== stockSha) {
+    throw new Error("Dongle RF patch was built for a different stock image");
+  }
+  const hookKeys = Object.keys(doc.hooks || {}).sort();
+  const wantKeys = Object.keys(DONGLE_RF_HOOKS).sort();
+  if (hookKeys.length !== wantKeys.length || hookKeys.some((k, i) => k !== wantKeys[i])) {
+    throw new Error(`Unexpected hooks in dongle RF patch: ${hookKeys.join(", ")}`);
+  }
+  const buf = new Uint8Array(await buildDongle125HzImage(stock));
+  for (const name of wantKeys) {
+    const { off, stock: stockBytes } = DONGLE_RF_HOOKS[name];
+    const next = hexToBytes(doc.hooks[name]);
+    if (next.length !== stockBytes.length || !bytesEqual(buf.subarray(off, off + next.length), stockBytes)) {
+      throw new Error(`Stock bytes differ at ${name} (+0x${off.toString(16)})`);
+    }
+    buf.set(next, off);
+  }
+  const tail = hexToBytes(doc.tail_hex || "");
+  if (tail.length === 0 || tail.length > DONGLE_TAIL_SIZE) {
+    throw new Error(`Dongle RF tail size ${tail.length} outside 1..${DONGLE_TAIL_SIZE}`);
+  }
+  const image = fixDongleChecksums(buf);
+  const full = new Uint8Array(image.length + tail.length);
+  full.set(image, 0);
+  full.set(tail, image.length);
+  if (checkHash) {
+    const gotSha = await sha256Hex(full);
+    if (gotSha !== doc.patched_sha256) {
+      throw new Error("Patched dongle image does not match the RF patch file SHA-256");
+    }
+  }
+  return { image, tail, full };
+}
+
+export function stripDonglePatches(app) {
+  const buf = new Uint8Array(app);
+  if (bytesEqual(buf.subarray(DONGLE_PATCH_OFF, DONGLE_PATCH_OFF + 2), DONGLE_PATCH_125HZ_INSN)) {
+    buf.set(DONGLE_STOCK_INSN, DONGLE_PATCH_OFF);
+  }
+  for (const { off, old, next } of DONGLE_STICK_PATCHES) {
+    if (bytesEqual(buf.subarray(off, off + next.length), next)) {
+      buf.set(old, off);
+    }
+  }
+  for (const { off, stock: stockBytes } of Object.values(DONGLE_RF_HOOKS)) {
+    buf.set(stockBytes, off);
+  }
+  try {
+    return fixDongleChecksums(buf);
+  } catch {
+    return app;
+  }
+}
+
+export function orderDongleWriteOffsets(dataLen, sectorAddr, chunkSize = WRITE_CHUNK) {
+  const regular = [];
+  const last = [];
+  for (let off = 0; off < dataLen; off += chunkSize) {
+    const addr = sectorAddr + off;
+    if (addr <= DONGLE_CHECKSUM_ADDR && DONGLE_CHECKSUM_ADDR < addr + chunkSize) {
+      last.push(off);
+    } else {
+      regular.push(off);
+    }
+  }
+  return [...regular, ...last];
 }
 
 export function expectedDongleSectorBytes(image, addr) {

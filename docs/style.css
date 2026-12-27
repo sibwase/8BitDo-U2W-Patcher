@@ -208,9 +208,10 @@ code, pre, .mono { font-family: var(--mono); }
 .dongle-card-body { flex: 1; min-width: 0; }
 .dongle-card-body h2 { margin: 0 0 4px; font-size: 15px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .dongle-card-body .muted { margin: 0; }
-.dongle-meta-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+.dongle-meta-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px 24px; flex-wrap: wrap; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+.dongle-opts { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .dongle-meta-row .check-row { margin: 0; }
-.dongle-meta-row .safety-note { margin: 0; }
+.dongle-meta-row .safety-note { margin: 0; white-space: nowrap; }
 .hero-text { flex: 1; min-width: 240px; }
 .hero h1 { margin: 0 0 4px; font-size: 20px; letter-spacing: -0.02em; }
 .card h2 {

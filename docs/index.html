@@ -209,7 +209,7 @@
                   <span class="info-popover" role="tooltip">USB receiver <code>2dc8:6013</code> (stock v1.06). Power off the controller so the dongle is idle. Does not flash the controller. Updates only changed sectors in <code>[0x5000, 0xf000)</code>; bootloader, staging backup (<code>0x12000..0x1ce00</code>), and pairing records stay untouched</span>
                 </span>
               </h2>
-              <p class="muted" id="dongle-note">Raises Switch Pro polling (62.5 → 125 Hz) on the 2.4G receiver</p>
+              <p class="muted" id="dongle-note">Raises Switch Pro polling (62.5 → 125 Hz) and fixes stick center on the 2.4G receiver</p>
               <div class="chips" id="dongle-chips" hidden></div>
             </div>
           </div>
@@ -220,10 +220,21 @@
           </div>
         </div>
         <div class="dongle-meta-row">
-          <label class="check-row" for="dongle-force">
-            <input type="checkbox" id="dongle-force">
-            <span>Allow recovery if installed app is not v1.06 (uses verified staging copy)</span>
-          </label>
+          <div class="dongle-opts">
+            <label class="check-row" for="dongle-rf-toggle">
+              <input type="checkbox" id="dongle-rf-toggle">
+              <span>Combined RF packets (400 Hz IMU, faster 2.4G sticks)
+                <span class="info-tip" tabindex="0" aria-label="About Combined RF packets">
+                  <span class="info-trigger qmark">?</span>
+                  <span class="info-popover" role="tooltip">Appends the latest IMU sample to each 2.4G stick packet (19 → 31 B). Safe with stock or older controller firmware (auto-fallback via ACK byte 5). Full speed (~860–910 stick / ~400 IMU updates/s) activates with updated controller firmware. Sector <code>0x5000</code> stays untouched so stock restore remains safe</span>
+                </span>
+              </span>
+            </label>
+            <label class="check-row" for="dongle-force">
+              <input type="checkbox" id="dongle-force">
+              <span>Allow recovery if installed app is not v1.06 (uses verified staging copy)</span>
+            </label>
+          </div>
           <p class="muted sm safety-note">Only changed sectors are written</p>
         </div>
       </section>

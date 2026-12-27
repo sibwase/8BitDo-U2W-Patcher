@@ -29,6 +29,8 @@ import {
   WRITE_CHUNK,
   applyPatchObject,
   buildDongle125HzImage,
+  buildDongleLegacy125HzImage,
+  buildDongleRfImage,
   buildSwitch1RumblePacket,
   bytesEqual,
   bytesToHex,
@@ -40,11 +42,13 @@ import {
   isAllBytes,
   jumpDongleToBootloader,
   loadStockImage,
+  orderDongleWriteOffsets,
   parseHomeRingOption,
   parseMotionReport,
   parseDInputInputReport,
   parseSwitch1InputReport,
   sha256Hex,
+  stripDonglePatches,
   validateAndFixImage,
   validateUpdateMetadata,
 } from "./u2w_boot.js";
@@ -130,6 +134,8 @@ const state = {
   pad: null,
   donglePad: null,
   dongleInfo: null,
+  dongleRf: false,
+  dongleRfPatch: null,
   tunePad: null,
   tuneInfo: null,
   tunePreviewPct: 100,
@@ -375,6 +381,11 @@ function syncDongleButtons() {
   const connectBtn = $("dongle-connect-btn");
   connectBtn.disabled = state.busy || noHid;
   connectBtn.className = state.donglePad ? "btn primary" : "btn warn";
+  const rfToggle = $("dongle-rf-toggle");
+  if (rfToggle) {
+    rfToggle.disabled = state.busy || noHid;
+    rfToggle.checked = state.dongleRf;
+  }
   $("dongle-force").disabled = state.busy || noHid;
   const info = state.dongleInfo;
   const ready = !state.busy && Boolean(state.donglePad && info && info.pid === DONGLE_LOGICAL_PID && info.bootSha === DONGLE_BOOTLOADER_SHA256 && info.metaOk && info.stagingOk);
@@ -387,11 +398,12 @@ function syncDongleButtons() {
     restoreBtn.disabled = true;
     restoreBtn.className = "btn secondary";
   } else {
-    const is125 = info.mode === "125hz";
     const isStock = info.mode === "stock";
-    patchBtn.textContent = is125 ? "Patch Anyway" : "Patch";
-    patchBtn.disabled = !ready;
-    patchBtn.className = !ready ? "btn secondary" : is125 ? "btn primary" : "btn warn";
+    const targetMatches = state.dongleRf ? info.mode === "125hz+rf" : info.mode === "125hz";
+    const rfBlocked = state.dongleRf && !info.targetRf;
+    patchBtn.textContent = targetMatches ? "Patch Anyway" : "Patch";
+    patchBtn.disabled = !ready || rfBlocked;
+    patchBtn.className = (!ready || rfBlocked) ? "btn secondary" : targetMatches ? "btn primary" : "btn warn";
     restoreBtn.disabled = !ready || isStock;
     restoreBtn.className = !ready || isStock ? "btn secondary" : "btn danger";
   }
@@ -405,7 +417,7 @@ function renderDongleInfo() {
   if (!info) {
     chips.hidden = true;
     chips.innerHTML = "";
-    note.textContent = "Raises Switch Pro polling (62.5 → 125 Hz) on the 2.4G receiver";
+    note.textContent = "Raises Switch Pro polling (62.5 → 125 Hz) and fixes stick center on the 2.4G receiver";
     syncDongleButtons();
     return;
   }
@@ -415,17 +427,67 @@ function renderDongleInfo() {
   addChip(chips, info.bootSha === DONGLE_BOOTLOADER_SHA256 ? "Bootloader OK" : "Bootloader mismatch", info.bootSha === DONGLE_BOOTLOADER_SHA256 ? "ok" : "warn");
   addChip(chips, info.metaOk ? "Metadata OK" : "Update pending", info.metaOk ? "ok" : "warn");
   addChip(chips, info.stagingOk ? "Staging v1.06 OK" : "Staging mismatch", info.stagingOk ? "ok" : "warn");
-  if (info.mode === "125hz") {
-    addChip(chips, "125 Hz Switch Pro", "ok");
-    note.textContent = "Dongle already runs the 125 Hz Switch Pro patch. Unplug and replug if it is still in bootloader mode.";
+  if (info.mode === "125hz+rf") {
+    addChip(chips, "125 Hz · Combined RF", "ok");
+    note.textContent = state.dongleRf
+      ? "Dongle runs 125 Hz Switch Pro, stick center fix, and Combined RF. Unplug and replug if still in bootloader mode"
+      : "Combined RF disabled — click Patch to switch back to standard 125 Hz";
+  } else if (info.mode === "125hz") {
+    addChip(chips, "125 Hz · Center fix", "ok");
+    note.textContent = state.dongleRf
+      ? (info.targetRf
+        ? "Ready to add Combined RF packets on top of 125 Hz Switch Pro"
+        : `Combined RF patch unavailable: ${info.rfError || "missing patch file"}`)
+      : "Dongle runs 125 Hz Switch Pro with stick center fix. Unplug and replug if still in bootloader mode";
+  } else if (info.mode === "125hz-old") {
+    addChip(chips, "125 Hz (old patch)", "warn");
+    note.textContent = state.dongleRf
+      ? "Older 125 Hz patch found — click Patch to add the stick center fix and Combined RF"
+      : "Older 125 Hz patch found (no stick center fix) — click Patch to update";
   } else if (info.mode === "stock") {
     addChip(chips, "Stock v1.06 (62.5 Hz)", "");
-    note.textContent = "Verified stock v1.06 dongle ready for the 125 Hz Switch Pro patch.";
+    note.textContent = state.dongleRf
+      ? (info.targetRf
+        ? "Verified stock v1.06 dongle ready for 125 Hz Switch Pro, stick center fix, and Combined RF"
+        : `Combined RF patch unavailable: ${info.rfError || "missing patch file"}`)
+      : "Verified stock v1.06 dongle ready for 125 Hz Switch Pro and stick center fix";
   } else {
     addChip(chips, "Other firmware", "warn");
-    note.textContent = "Installed app is not stock or patched v1.06. Enable recovery only if recovering an interrupted flash.";
+    note.textContent = "Installed app is not stock or patched v1.06. Enable recovery only if recovering an interrupted flash";
   }
   syncDongleButtons();
+}
+
+function fullDongleMatches(installed, imageBytes) {
+  for (let addr = DONGLE_APP_START; addr < DONGLE_ERASE_END; addr += SECTOR_SIZE) {
+    const want = expectedDongleSectorBytes(imageBytes, addr);
+    const off = addr - DONGLE_APP_START;
+    if (!bytesEqual(installed.subarray(off, off + SECTOR_SIZE), want)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+async function fetchDongleRfPatch() {
+  if (state.dongleRfPatch) return state.dongleRfPatch;
+  const urls = [
+    "./dist/u2w-dongle-v1.06-combined-rf.patch.json",
+    "../dist/u2w-dongle-v1.06-combined-rf.patch.json",
+  ];
+  let lastErr = null;
+  for (const url of urls) {
+    try {
+      const res = await fetch(url, { cache: "no-store" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const doc = await res.json();
+      state.dongleRfPatch = doc;
+      return doc;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw new Error(`Could not load u2w-dongle-v1.06-combined-rf.patch.json (${lastErr?.message || "network error"})`);
 }
 
 async function readDongleState() {
@@ -480,15 +542,48 @@ async function readDongleState() {
 
   let target125 = null;
   let target125Sha = null;
+  let targetRf = null;
+  let targetRfSha = null;
+  let rfError = null;
   let mode = "other";
+  let recognized = false;
   if (stagingOk) {
     target125 = await buildDongle125HzImage(stock);
     target125Sha = await sha256Hex(target125);
-    if (curSha === target125Sha) mode = "125hz";
-    else if (curSha === DONGLE_STOCK_IMAGE_SHA256) mode = "stock";
+    const old125 = buildDongleLegacy125HzImage(stock);
+    try {
+      const rfDoc = await fetchDongleRfPatch();
+      const builtRf = await buildDongleRfImage(stock, rfDoc, true);
+      targetRf = builtRf.full;
+      targetRfSha = rfDoc.patched_sha256;
+    } catch (err) {
+      rfError = err.message;
+      log(`dongle Combined RF patch unavailable: ${rfError}`);
+    }
+    if (targetRf && fullDongleMatches(installed, targetRf)) {
+      mode = "125hz+rf";
+      recognized = true;
+    } else if (fullDongleMatches(installed, target125)) {
+      mode = "125hz";
+      recognized = true;
+    } else if (fullDongleMatches(installed, stock)) {
+      mode = "stock";
+      recognized = true;
+    } else if (fullDongleMatches(installed, old125)) {
+      mode = "125hz-old";
+      recognized = true;
+    } else {
+      recognized = bytesEqual(curApp, stock) || bytesEqual(stripDonglePatches(curApp), stock);
+    }
   }
 
-  state.dongleInfo = { pid, bootSha, metaOk, metaMsg, stagingOk, stock, installed, curSha, target125, target125Sha, mode };
+  state.dongleInfo = {
+    pid, bootSha, metaOk, metaMsg, stagingOk, stock, installed, curSha,
+    target125, target125Sha, targetRf, targetRfSha, rfError, mode, recognized,
+  };
+  if (mode === "125hz+rf") {
+    state.dongleRf = true;
+  }
   renderDongleInfo();
   setStatus("Dongle ready", "ok", null);
   return state.dongleInfo;
@@ -502,12 +597,16 @@ async function runDongleFlash(isRestore) {
   if (!info.stagingOk || !info.target125) {
     throw new Error("Dongle staging slot 0x13000 does not match stock v1.06 — aborting");
   }
+  const useRf = !isRestore && state.dongleRf;
+  if (useRf && !info.targetRf) {
+    throw new Error(`Combined RF patch unavailable: ${info.rfError || "missing patch file"}`);
+  }
   const force = $("dongle-force").checked;
-  if (info.mode === "other" && !force) {
-    throw new Error("Installed dongle app is not v1.06 (stock or 125 Hz). Enable recovery checkbox only if recovering an interrupted flash.");
+  if (!info.recognized && !force) {
+    throw new Error("Installed dongle app is not v1.06 (stock or patched). Enable recovery checkbox only if recovering an interrupted flash.");
   }
 
-  const target = isRestore ? info.stock : info.target125;
+  const target = isRestore ? info.stock : (useRf ? info.targetRf : info.target125);
   const dirty = [];
   for (let addr = DONGLE_APP_START; addr < DONGLE_ERASE_END; addr += SECTOR_SIZE) {
     const want = expectedDongleSectorBytes(target, addr);
@@ -527,14 +626,21 @@ async function runDongleFlash(isRestore) {
     ...dirty.filter((s) => s.addr === DONGLE_APP_START),
   ];
 
-  const actionLabel = isRestore ? "Restore stock v1.06 (62.5 Hz)?" : "Install 125 Hz Switch Pro patch?";
+  const actionLabel = isRestore
+    ? "Restore stock v1.06 (62.5 Hz)?"
+    : useRf
+      ? "Install 125 Hz + Combined RF?"
+      : "Install 125 Hz Switch Pro patch?";
+  const modeTags = isRestore
+    ? ["62.5 Hz stock"]
+    : ["125 Hz Switch Pro", "Stick center fix", ...(useRf ? ["Combined RF"] : [])];
   const ok = await confirmModal(
     actionLabel,
     `This will erase, write, and verify ${ordered.length} dongle sector(s) in [0x5000, 0xf000). Keep the 2.4G receiver plugged in.`,
     [
-      isRestore ? "62.5 Hz stock" : "125 Hz Switch Pro",
+      ...modeTags,
       `${ordered.length} sector(s)`,
-      ...(force && info.mode === "other" ? ["Recovery"] : []),
+      ...(force && !info.recognized ? ["Recovery"] : []),
     ],
     isRestore ? "Restore Dongle" : "Install Patch"
   );
@@ -553,10 +659,14 @@ async function runDongleFlash(isRestore) {
 
     let end = want.length;
     while (end > 0 && want[end - 1] === 0xff) end--;
-    for (let off = 0; off < end; off += WRITE_CHUNK) {
+    // Write the chunk containing the Telink checksum (0xed74) last so an interrupted write
+    // never leaves a valid checksum without its tail code.
+    const writeOffs = orderDongleWriteOffsets(end, addr, WRITE_CHUNK);
+    for (let j = 0; j < writeOffs.length; j++) {
+      const off = writeOffs[j];
       await state.donglePad.writeChunk(addr + off, want.subarray(off, Math.min(end, off + WRITE_CHUNK)));
-      if ((off % (WRITE_CHUNK * 8)) === 0 || off + WRITE_CHUNK >= end) {
-        setStatus(`Writing dongle 0x${addr.toString(16)}`, "busy", basePct + (off / Math.max(1, end)) * span * 0.8);
+      if ((j % 8) === 0 || j + 1 === writeOffs.length) {
+        setStatus(`Writing dongle 0x${addr.toString(16)}`, "busy", basePct + ((j + 1) / Math.max(1, writeOffs.length)) * span * 0.8);
       }
     }
 
@@ -2461,6 +2571,10 @@ function setupDialogsAndButtons() {
   });
   $("dongle-install-btn").onclick = () => runJob(() => runDongleFlash(false));
   $("dongle-restore-btn").onclick = () => runJob(() => runDongleFlash(true));
+  $("dongle-rf-toggle").onchange = (ev) => {
+    state.dongleRf = Boolean(ev.target.checked);
+    renderDongleInfo();
+  };
   $("download-patched-btn").onclick = () => runJob(async () => {
     const stock = await resolveStockBase();
     const doc = await fetchPatch(state.variant);
@@ -2667,6 +2781,7 @@ async function init() {
     $("backups-open-btn").disabled = true;
     $("backup-btn").disabled = true;
     $("backup-full-btn").disabled = true;
+    $("dongle-rf-toggle").disabled = true;
     $("dongle-force").disabled = true;
     $("backup-card")?.classList.add("is-inactive");
     $("dongle-card")?.classList.add("is-inactive");
