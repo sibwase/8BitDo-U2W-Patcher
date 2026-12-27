@@ -16,7 +16,7 @@ Unofficial open-source Telink firmware patch for the **8BitDo Ultimate 2 Wireles
 
 - **125 Hz Switch Pro polling:** raises Switch Pro mode (`Home + Y` over 2.4G) USB `0x30` report polling from **62.5 Hz** (`16.00 ms`) to **125 Hz** (`8.00 ms`), verified at `125.0 Hz` in-game over `057e:2009`.
 - **Switch-mode stick center fix:** stock v1.06 sends `0x800` at rest while factory calibration (SPI `0x603d`) claims a center and range of `0x7f0` (~0.8% off-center). Updates center to `0x800` and range to `0x7ff` (also in `0x21` replies and initial `0x30` report). Standard patch modifies **3 sectors**; earlier 2-sector 125 Hz builds are recognized and upgraded without `--force`.
-- **Optional Combined RF (`--rf-patch` / web checkbox):** accepts combined 2.4G stick + IMU packets (19 → 31 B) and advertises support in ACK byte 5. Sector `0x5000` stays untouched so bootloader stock restore stays safe. Backward-compatible with stock or older controller firmware (falls back automatically to separate packets); unlocks ~858–910 stick and ~398 IMU updates/s when paired with controller firmware supporting combined RF packets.
+- **Optional Combined RF (`--rf-patch` / web checkbox):** accepts combined 2.4G stick + IMU packets (19 → 31 B) and advertises support in ACK byte 5. Sector `0x5000` stays untouched so bootloader stock restore stays safe. Backward-compatible with stock or older controller firmware (falls back automatically to separate packets); unlocks ~858–910 stick and ~398 IMU updates/s when paired with the updated **`switch1`** controller firmware.
 - Fully reversible back to stock **v1.06** (`62.5 Hz`).
 
 ## Flashing Instructions

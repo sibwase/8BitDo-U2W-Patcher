@@ -13,7 +13,7 @@ Unofficial open-source Telink `TLSR8258` firmware patch for the **8BitDo Ultimat
 ## Features (v1.10)
 
 - **Native Nintendo Switch 2 Pro BLE** (`switch2`, default) — CSA #2, 2M PHY, 5 ms polling, USB-only `CONFIRM_LTK` stored-bond shortcut (BLE peers must run `0x15/04`), flash bond persistence, Home wake, 6-axis IMU, HD Rumble 2, GL/GR paddles, and Capture.
-- **Optional Switch 1 Pro BLE HOGP** (`--variant switch1`) — BLE (`057e:2009`) for macOS/Linux/PC with a unique MAC-based SPI `0x6000` serial (prevents duplicate entries on macOS Game Controllers), omitted optional Manufacturer Name (`0x2A29`) for faster reconnects (GAP name `Pro Controller` unchanged), and wired Switch 1 Pro USB.
+- **Optional Switch 1 Pro BLE HOGP** (`--variant switch1`) — BLE (`057e:2009`) for macOS/Linux/PC with a unique MAC-based SPI `0x6000` serial (prevents duplicate entries on macOS Game Controllers), omitted optional Manufacturer Name (`0x2A29`) for faster reconnects (GAP name `Pro Controller` unchanged), and wired Switch 1 Pro USB. Also includes **1000 Hz wired D-Input + 400 Hz IMU + EP4/EP5 rumble-buffer fix**, **CH32X035 stick-freeze workaround (`peer_uart.c`)**, and **Combined RF 2.4G packets (`rf_combo.c`, 400 Hz IMU / ~858–910 stick updates/s with the Combined RF dongle patch)**. (`switch2` keeps Home Ring PWM + Live Tuning without these three additions due to tight cave space.)
 - **333 Hz IMU polling & 2.4G RF starvation fix** — lowers Telink `UART cmd 0x17` IMU polling from 7.5 ms (133.3 Hz) to 3.0 ms (333 Hz) across wireless and wired modes (stays below BMI160 400 Hz and ICM-42670-type 800 Hz ODR), and caps queued `type-5` stick/button entries in the 4-slot 2.4G RF TX ring at 2 while always admitting one packet so buttons stay responsive.
 - **4 universal Bluetooth slots** (`Home + Up/Down/Left/Right`) with independent modes, MACs, and bonds — keeps Stock 8BitDo, Xbox, and Switch modes side by side.
 - **Xbox BLE mode** (`--xbox series | elite | elite-legacy`) — native XInput on Windows (`series`/`elite`), independent `P1`–`P4` paddles on Windows/Linux Steam (`elite`) or Apple platforms (`elite-legacy`).
@@ -71,7 +71,7 @@ Unplug USB and power-cycle when done.
 - **2.4G Dongle (rear switch on 2.4G, from off):** `Home + B` (D-Input), `Home + X` (XInput), `Home + Y` (Switch), `Home` (last used; stock v1.10 does not remember the last 2.4G mode).
 - **Wired USB (saved across plug-ins; stock v1.10 only exposes XInput over USB):**
   - Hold **`X`** — XInput (`2dc8:310b`). Also restores PC detection in **8BitDo Ultimate Software V2**.
-  - Hold **`B`** — D-Input (`2dc8:6012`, added by custom firmware — stock v1.10 ships the descriptors but never enables the mode) with 250 Hz gyro, paddles, rumble, and **Live Tuning** (also readable directly via WebHID `0x01` in Diagnostics).
+  - Hold **`B`** — D-Input (`2dc8:6012`, added by custom firmware — stock v1.10 ships the descriptors but never enables the mode) with gyro (**1000 Hz / 400 Hz IMU on `switch1`** with non-overlapping EP4/EP5 rumble buffers; 250 Hz on `switch2`), paddles, rumble, and **Live Tuning** (also readable directly via WebHID `0x01` in Diagnostics).
   - Hold **`Y`** — wired Switch Pro / Pro 2.
   - With XInput saved, plugging into a Switch auto-detects and re-enumerates automatically.
 
