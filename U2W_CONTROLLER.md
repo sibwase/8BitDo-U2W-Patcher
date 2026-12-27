@@ -68,10 +68,10 @@ Unplug USB and power-cycle when done.
   - `Home + Up / Down / Left / Right` — recall that slot.
   - `D-pad + B / X / Y + Home` — assign slot mode (`B` = Stock, `X` = Xbox, `Y` = Switch); changing mode assigns a fresh MAC and clears the old bond.
   - `Home + B / X / Y` — jump to the last-used slot of that mode.
-- **2.4G Dongle (rear switch on 2.4G, from off):** `Home + B` (D-Input), `Home + X` (XInput), `Home + Y` (Switch), `Home` (last used).
-- **Wired USB (saved across plug-ins):**
+- **2.4G Dongle (rear switch on 2.4G, from off):** `Home + B` (D-Input), `Home + X` (XInput), `Home + Y` (Switch), `Home` (last used; stock v1.10 does not remember the last 2.4G mode).
+- **Wired USB (saved across plug-ins; stock v1.10 only exposes XInput over USB):**
   - Hold **`X`** — XInput (`2dc8:310b`). Also restores PC detection in **8BitDo Ultimate Software V2**.
-  - Hold **`B`** — D-Input (`2dc8:6012`) with 250 Hz gyro, paddles, rumble, and **Live Tuning** (also readable directly via WebHID `0x01` in Diagnostics).
+  - Hold **`B`** — D-Input (`2dc8:6012`, added by custom firmware — stock v1.10 ships the descriptors but never enables the mode) with 250 Hz gyro, paddles, rumble, and **Live Tuning** (also readable directly via WebHID `0x01` in Diagnostics).
   - Hold **`Y`** — wired Switch Pro / Pro 2.
   - With XInput saved, plugging into a Switch auto-detects and re-enumerates automatically.
 

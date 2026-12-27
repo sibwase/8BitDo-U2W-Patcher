@@ -20,7 +20,7 @@ Unofficial open-source firmware patcher, live USB tuning, and browser diagnostic
 
 - **WebHID Flasher, Live Tuning & Diagnostics** — flash U2W controller and 2.4G dongle straight from a Chromium browser, tune **Home Ring brightness** and **Rumble strength** live over wired D-Input (`Hold B + USB`), and inspect inputs, stick circularity, IMU, and real-time polling rate (`Hz` / `ms`) with automatic WebHID fallback for `2.4G Nintendo` (`057e:2009`, `0x30` + `0x10` rumble) and wired `D-Input` (`2dc8:6012`, `0x01`).
 - **Ultimate 2 Wireless Controller** ([U2W_CONTROLLER.md](U2W_CONTROLLER.md)) — native **Switch 2 Pro BLE** (or optional **Switch 1 Pro BLE**), **Xbox BLE** (`series` / `elite` / `elite-legacy`), **4 universal BT slots**, **333 Hz IMU**, **2.4G RF pacing fix**, and **Home Ring PWM**.
-- **Ultimate 2 Wireless 2.4G Dongle** ([U2W_DONGLE.md](U2W_DONGLE.md)) — raises Switch Pro USB `0x30` polling from **62.5 Hz** to **125 Hz** (`8.00 ms`).
+- **Ultimate 2 Wireless 2.4G Dongle** ([U2W_DONGLE.md](U2W_DONGLE.md)) — raises Switch Pro USB `0x30` polling from **62.5 Hz** to **125 Hz** (`8.00 ms`), fixes Switch-mode stick center calibration, and supports optional **Combined RF** packets.
 - **Ultimate 2 Bluetooth** ([U2BT_CONTROLLER.md](U2BT_CONTROLLER.md) · [U2BT_DONGLE.md](U2BT_DONGLE.md)) — Xbox One S / Elite 2 Bluetooth Classic modes on the controller and 34-byte D-Input gyro + runtime mode switching on the 2.4G dongle.
 
 ## Quick Start
