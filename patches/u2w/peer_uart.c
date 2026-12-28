@@ -12,12 +12,14 @@
  * (seen once in 5 minutes). So the UART interrupt sends this request as soon as a stick frame has come
  * in; the main loop, with passes of up to 1 ms, notices that too late.
  *
- * Where does it wrap? The Telink bootloader restarts the peer at every power-on, so its buffer starts
- * empty, but bytes sent before its UART is up are lost. In 6 replays recorded over USB (two power-ons)
- * the wrap was at byte 166..169 of our count; WRAP_START assumes that. The 170-byte startup message
- * (cmd 0x10) is probably what gets lost. If the guess is wrong, a replay tells: the wrap was in the
- * message sent just before stick frames stopped. One more frame may still arrive after that message
- * (it did in all 6).
+ * Where does it wrap? Exactly every 256 bytes that the peer has received since its DMA was started. The
+ * Telink bootloader restarts the peer at every power-on, and what we send before its UART is up is lost;
+ * how much that is depends on the start-up timing of both chips. So send nothing until its first stick
+ * frame has come in: from then on it receives everything, and the count starts at 0 on every controller.
+ *
+ * The first message must be the stock startup message (cmd 0x10, 170 bytes). IMU requests only start
+ * after its reply, so until then nothing can hide a wrap; LED messages before it would move the first
+ * wrap into it. Stock has sent it by then and we dropped it, so make stock's resend timer (400 ms) expire.
  */
 #include "s2_state.h"
 
@@ -28,11 +30,14 @@ extern uint16_t peer_host_rx;
 extern uint32_t peer_host_tick(void);
 extern int      peer_host_tx_idle(void);
 extern uint32_t peer_host_irq;
+extern uint8_t  peer_host_pending, peer_host_pending_time;
 #define TX_BUF       peer_host_tx
 #define TX_IDLE()    peer_host_tx_idle()
 #define TICK()       peer_host_tick()
 #define STICK_FRAMES peer_host_frames
 #define RX_BYTES     peer_host_rx
+#define PENDING_CMD  peer_host_pending
+#define PENDING_TIME peer_host_pending_time
 #define IRQ_EN       peer_host_irq
 #else
 extern peer_uart_state_t peer_uart_ram;                     /* link.ld */
@@ -41,6 +46,8 @@ extern peer_uart_state_t peer_uart_ram;                     /* link.ld */
 #define TICK()       (*(volatile uint32_t *)0x00800740u)
 #define STICK_FRAMES (*(volatile uint8_t *)0x008463fcu)     /* stick frames from the peer MCU */
 #define RX_BYTES     (*(volatile uint16_t *)0x008462e4u)    /* bytes from the peer MCU */
+#define PENDING_CMD  (*(volatile uint8_t *)0x008462e8u)     /* message that stock resends until the reply is in */
+#define PENDING_TIME (*(volatile uint8_t *)0x008463f6u)     /* when it was sent: bits 24..31 of the tick */
 #define IRQ_EN       (*(volatile uint8_t *)0x00800643u)
 #define RX_RING      ((const volatile uint8_t *)0x008461e4u) /* stock receive ring, 256 bytes */
 #endif
@@ -52,14 +59,13 @@ extern peer_uart_state_t peer_uart_ram;                     /* link.ld */
 #endif
 
 #define CMD_IMU        0x17u
+#define CMD_STARTUP    0x10u
 #define IMU_REQ_LEN    6u
 #define PAD_LEN        36u      /* 0.36 ms; the peer is busy for ~0.46 ms */
 #define PAD_WHEN_LEFT  30u      /* start early: an LED message (15) may come before the next request */
-#define WRAP_START     171u     /* wrap position after power-on, incl. a margin like WRAP_BIAS */
-#define WRAP_BIAS      2u       /* the wrap may be up to ~5 bytes beyond the learned position, or ~12 before it */
-#define FRAME_TIME     66u      /* 1.05 ms between stick frames, in 16 us units */
-#define TWO_FRAMES     106u     /* 1.7 ms: normally brings two or more stick frames */
-#define REPLAY_BYTES   160u     /* received without any stick frame; normally at most ~50 */
+#define WRAP_POS       1u       /* the wrap may be up to ~5 bytes beyond this position, or ~12 before it; on one
+                                 * controller it was 1..4 bytes before the expected one */
+#define HOLD_MAX       100u     /* ~3 s of LED messages (every 30 ms): then send even without any stick frame */
 #define TX_WAIT_TICKS  (600u * 16u)
 
 extern void stock_uart_init(void);
@@ -78,9 +84,9 @@ PEER_EXT_CODE
 #endif
 void s2_peer_uart_init_hook(void) {
     peer_uart_state_t *s = &peer_uart_ram;
-    s->sent = s->suspect = s->frames = 0u;
-    s->wrap = WRAP_START;
-    s->rx_mark = s->t_sent = 0u;
+    s->sent = 0u;
+    s->hold = HOLD_MAX;
+    s->frames = STICK_FRAMES;
     TX_LEN = 0u;
     stock_uart_init();
 }
@@ -107,10 +113,17 @@ PEER_EXT_CODE void s2_peer_uart_rx(void) {
 /* Hooked at 0x10530 (replaces `tjl 0xfd8c`): every message to the peer MCU goes through here. */
 void s2_peer_uart_send_hook(const uint8_t *msg, uint32_t len) {
     peer_uart_state_t *s = &peer_uart_ram;
-    uint8_t frames = STICK_FRAMES;
-    uint16_t rx = RX_BYTES;
     uint32_t pad = 0u, t0 = TICK();
     uint8_t *p = TX_BUF;
+
+    if (s->hold) {
+        if (STICK_FRAMES == s->frames && --s->hold) return;     /* the peer is not up yet */
+        if (PENDING_CMD == CMD_STARTUP && msg[1] != CMD_STARTUP) {
+            PENDING_TIME = (uint8_t)((t0 >> 24) ^ 0x80u);       /* long ago: stock resends it in its next pass */
+            return;
+        }
+        s->hold = 0u;
+    }
 
     /* Another message before the padded request is on its way: do not keep it waiting. */
 #ifndef S2_RF_DIAG
@@ -124,23 +137,7 @@ void s2_peer_uart_send_hook(const uint8_t *msg, uint32_t len) {
     while (!TX_IDLE() && (uint32_t)(TICK() - t0) < TX_WAIT_TICKS) {}
 
     if (msg[1] == CMD_IMU && len == IMU_REQ_LEN &&
-        (uint8_t)(s->wrap - s->sent - IMU_REQ_LEN) <= PAD_WHEN_LEFT) pad = PAD_LEN;
-    uint8_t half = (uint8_t)((len + 1u) / 2u);
-    uint8_t news = (uint8_t)(frames - s->frames);
-    uint16_t now = (uint16_t)(t0 >> 8);
-    uint16_t dt = (uint16_t)(now - s->t_sent);
-    s->t_sent = now;
-    if (news) {
-        s->frames = frames;
-        s->rx_mark = rx;
-        /* Only one frame in this time: it may be the last one, still on its way when the previous
-         * message stopped the others. Keep that message. */
-        if (news > 1u || dt < TWO_FRAMES) s->suspect = (uint8_t)(s->sent + half + WRAP_BIAS);
-    } else if (dt < FRAME_TIME) {
-        s->suspect = (uint8_t)(s->suspect + half + WRAP_BIAS);   /* no frame due yet: either message */
-    } else if ((uint16_t)(rx - s->rx_mark) >= REPLAY_BYTES) {
-        s->wrap = s->suspect;
-    }
+        (uint8_t)(WRAP_POS - s->sent - IMU_REQ_LEN) <= PAD_WHEN_LEFT) pad = PAD_LEN;
 
     if (!TX_IDLE()) return;                                     /* never seen; stock drops it as well */
     p += 4;

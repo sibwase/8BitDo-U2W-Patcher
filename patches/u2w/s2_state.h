@@ -383,14 +383,11 @@ void s2_rf_combo_init(void);
 uint32_t s2_rf_imu_poll_due(uint32_t elapsed);
 uint32_t s2_imu_poll_400_due(uint32_t elapsed);
 uint32_t s2_rf_scan_interval(uint32_t elapsed);
-/* UART to the peer MCU (peer_uart.c); 8 B reserved in link.ld. Positions are byte counts modulo 256. */
+/* UART to the peer MCU (peer_uart.c); 8 B reserved in link.ld. */
 typedef struct {
-    uint8_t sent;       /* bytes sent */
-    uint8_t wrap;       /* value of sent at which the peer's receive buffer wraps */
-    uint8_t suspect;    /* position of the message that stopped the stick frames, if they have stopped */
-    uint8_t frames;     /* low byte of the stick frame counter at the last message */
-    uint16_t rx_mark;   /* bytes received when a new stick frame was last seen */
-    uint16_t t_sent;    /* time of the last message, 16 us units */
+    uint8_t sent;       /* bytes sent since the peer's receive buffer was empty */
+    uint8_t frames;     /* low byte of the stick frame counter at boot */
+    uint8_t hold;       /* 0 = the peer is up, else how many more messages to hold back at most */
 } peer_uart_state_t;
 void s2_peer_uart_init_hook(void);
 void s2_peer_uart_frame_end(void);

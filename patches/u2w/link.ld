@@ -36,6 +36,9 @@ SECTIONS
     .hook_rf_imu_poll 0x0000e58c : { *(.hook_rf_imu_poll) }
     .hook_rf_scan 0x00000794 : { *(.hook_rf_scan) }
 
+    /* In relocated code: put Square, which the stock button remap drops, back into the button word. */
+    .hook_scan_square 0x0000069e : { *(.hook_scan_square) }
+
     /* In relocated code: cap type-5 stick/button RF queue depth so IMU packets aren't starved. */
     . = 0x000006be;
     .hook_rf_stick_tx : { *(.hook_rf_stick_tx) }
@@ -113,6 +116,9 @@ SECTIONS
 
     /* Battery percentage call inside the stock BLE notifier (0xe1cc). */
     .hook_batt_refresh 0x0000e1d0 : { *(.hook_batt_refresh) }
+
+    /* Square as button 16 in the stock D-Input report (0xe248), same size as the code it replaces. */
+    .dinput_square 0x0000e2d8 : { *(.dinput_square) }
 
     .hook_elite_notify 0x0000e460 : { *(.hook_elite_notify) }
 

@@ -30,6 +30,7 @@ RELOCATED_SECTIONS = {
     ".hook_peer_uart_rx": 0x0992,
     ".hook_rf_stick_send": 0x0372,
     ".hook_rf_ack": 0x0CAE,
+    ".hook_scan_square": 0x069E,
     ".hook_rf_stick_tx": 0x06BE,
     ".hook_rf_scan": 0x0794,
     ".hook_profile_leds": 0x07D4,
@@ -39,6 +40,7 @@ RELOCATED_SECTIONS = {
 STOCK_HOOK_BYTES = {
     ".elite_stack_top": "00 80 84 00",
     ".hook_rf_stick_tx": "00 90 4f 9e",  # tjl 0x1360 at RAM 0x06be (flash 0x56be)
+    ".hook_scan_square": "06 3b 2b 50",  # r3 = [sp, #24]; [r5] = r3 at RAM 0x069e
     ".hook_rf_ring_head": "01 90 73 98",  # tjl 0x13d8 at RAM 0x02ee
     ".hook_rf_stick_send": "00 90 65 9d",  # tjl 0xe40 at RAM 0x0372
     ".hook_rf_ack": "0f 90 f9 98",  # tjl 0xfea4 at RAM 0x0cae
@@ -64,6 +66,9 @@ STOCK_HOOK_BYTES = {
     ".hook_usb_setup_data": "ff 97 1b 9f",
     ".hook_usb_ep6_rx": "fd 97 57 98",
     ".hook_usb_ep6_vendor": "fe 97 3e 9a",
+    ".dinput_square": (  # button bits 2, 3 and 0 at 0xe2d8
+        "5a f7 04 c5 80 a2 d2 f1 11 38 02 03 11 32 1a f7 04 c5 80 a2 d2 f0 11 38 02 03 11 32 "
+        "da f7 04 c5 80 a2 12 f1 11 38 02 03 11 32"),
     ".hook_batt_refresh": "ff 97 a8 9e",  # tjl 0xdf24 at 0xe1d0
     ".imu_poll_interval": "c0 d4 01 00",  # 120000 ticks (7.5 ms / 133.3 Hz) at 0xe5bc
     ".hook_adv_enable": "08 90 99 98",  # tjl 0x15768 at 0xd632
