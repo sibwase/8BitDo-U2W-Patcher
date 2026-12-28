@@ -828,13 +828,24 @@ function updateTuneUi() {
   updateBadge();
 }
 
+function syncRangeFill(el) {
+  if (!el) return;
+  const min = Number(el.min || 0);
+  const max = Number(el.max || 100);
+  const val = Number(el.value || 0);
+  const pct = max > min ? ((val - min) / (max - min)) * 100 : 0;
+  el.style.setProperty("--range-pct", `${Math.max(0, Math.min(100, pct))}%`);
+}
+
 function updateRingAndReview() {
   const hr = parseHomeRingOption(state.homeRing);
   $("opt-ring-label").textContent = hr.mode === "stock" ? "Stock GPIO (100%)" : `${hr.label} PWM`;
   if (!state.tunePad) {
     const pct = hr.mode === "stock" ? 100 : Math.round((hr.ticks / 10000) * 100);
     state.tunePreviewPct = pct;
-    $("tune-ring-slider").value = String(pct);
+    const tuneEl = $("tune-ring-slider");
+    tuneEl.value = String(pct);
+    syncRangeFill(tuneEl);
     setToggleGroup("#tune-ring-presets button", "ring", pct);
     updateRingOrb(pct);
     $("tune-ring-label").textContent = `${pct}% PWM`;
@@ -881,7 +892,9 @@ function preselectFromInstalled(cfg) {
   } else if (cfg.homeRingMode === "pwm" && typeof cfg.homeRingPct === "number") {
     const pct = String(Math.round(cfg.homeRingPct));
     state.homeRing = pct;
-    $("opt-ring-slider").value = pct;
+    const optEl = $("opt-ring-slider");
+    optEl.value = pct;
+    syncRangeFill(optEl);
     setToggleGroup("#opt-ring-presets button", "ring", pct);
   }
   updateRingAndReview();
@@ -2314,11 +2327,15 @@ function applyTuneInfo(reply) {
   const active = decodeHomeRingCfg(reply.activeHrCfg);
   const pct = active.mode === "override" ? active.pct : 100;
   state.tunePreviewPct = pct;
-  $("tune-ring-slider").value = String(pct);
+  const tuneEl = $("tune-ring-slider");
+  tuneEl.value = String(pct);
+  syncRangeFill(tuneEl);
   syncTunePresets(pct);
   const rPct = reply.activeRumblePct ?? 100;
   state.tuneRumblePct = rPct;
-  $("tune-rumble-slider").value = String(rPct);
+  const rumbleEl = $("tune-rumble-slider");
+  rumbleEl.value = String(rPct);
+  syncRangeFill(rumbleEl);
   setToggleGroup("#tune-rumble-presets button", "rumble", rPct);
   updateTuneUi();
 }
@@ -2339,24 +2356,31 @@ function setupOptions() {
     };
   });
   const slider = $("opt-ring-slider");
+  syncRangeFill(slider);
   slider.oninput = () => {
     state.homeRing = slider.value;
+    syncRangeFill(slider);
     setToggleGroup("#opt-ring-presets button", "ring", state.homeRing);
     updateRingAndReview();
   };
   document.querySelectorAll("#opt-ring-presets button").forEach((btn) => {
     btn.onclick = () => {
       state.homeRing = btn.dataset.ring;
-      if (btn.dataset.ring !== "stock") slider.value = btn.dataset.ring;
+      if (btn.dataset.ring !== "stock") {
+        slider.value = btn.dataset.ring;
+        syncRangeFill(slider);
+      }
       setToggleGroup("#opt-ring-presets button", "ring", state.homeRing);
       updateRingAndReview();
     };
   });
 
   const tuneSlider = $("tune-ring-slider");
+  syncRangeFill(tuneSlider);
   const setRingPreview = (pct) => {
     state.tunePreviewPct = pct;
     tuneSlider.value = String(pct);
+    syncRangeFill(tuneSlider);
     syncTunePresets(pct);
     $("tune-ring-label").textContent = `${pct}% PWM`;
     updateRingOrb(pct);
@@ -2368,9 +2392,11 @@ function setupOptions() {
   });
 
   const rumbleSlider = $("tune-rumble-slider");
+  syncRangeFill(rumbleSlider);
   const setRumblePreview = (pct) => {
     state.tuneRumblePct = pct;
     rumbleSlider.value = String(pct);
+    syncRangeFill(rumbleSlider);
     setToggleGroup("#tune-rumble-presets button", "rumble", pct);
     $("tune-rumble-label").textContent = `${pct}%`;
     if (state.tunePad && state.tuneInfo) updateTuneUi();

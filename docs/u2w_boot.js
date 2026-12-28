@@ -678,17 +678,43 @@ export function detectInstalledConfig(appAndTail, distDocs, stock = null) {
   }
 
   // Fallback for older custom builds whose .cave/.cave_ext differs from latest dist.
+  const matchSection = (doc, name) => {
+    const sec = doc?.sections?.find((s) => s.name === name);
+    if (!sec) return false;
+    const exp = hexToBytes(sec.data_hex);
+    const act = readRegion(Number(sec.flash_addr), exp.length);
+    return Boolean(act && bytesEqual(act, exp));
+  };
   let variant = null;
-  if (!isAllBytes(tail, 0xff) || !isAllBytes(app.subarray(0x286b0 - APP_START, 0x28800 - APP_START), 0)) {
+  // switch2 alone populates .cave_tail [0x286b0, 0x28800); both switch1 and switch2 can use .cave_ext.
+  if (!isAllBytes(app.subarray(0x286b0 - APP_START, 0x28800 - APP_START), 0)) {
     variant = "switch2";
-  } else {
-    const sw1Mfr = distDocs.switch1?.sections?.find((s) => s.name === ".hook_usb_str_mfr");
-    const sw2Setup = distDocs.switch2?.sections?.find((s) => s.name === ".hook_usb_setup");
-    if (sw1Mfr && bytesEqual(readRegion(Number(sw1Mfr.flash_addr), 4) || new Uint8Array(0), hexToBytes(sw1Mfr.data_hex))) {
+  } else if (
+    matchSection(distDocs.switch1, ".hook_usb_str_mfr") ||
+    matchSection(distDocs.switch1, ".hook_usb_str_product") ||
+    matchSection(distDocs.switch1, ".hook_rf_ack") ||
+    matchSection(distDocs.switch1, ".hook_peer_uart_init") ||
+    readRegion(0x1be3d, 1)?.[0] === 0x01
+  ) {
+    variant = "switch1";
+  } else if (
+    matchSection(distDocs.switch2, ".hook_usb_setup") ||
+    matchSection(distDocs.switch2, ".hook_usb_ep6_rx") ||
+    matchSection(distDocs.switch2, ".hook_usb_ep6_vendor") ||
+    matchSection(distDocs.switch2, ".hook_usb_setup_data")
+  ) {
+    variant = "switch2";
+  } else if (stock) {
+    const mfr = readRegion(0x1372c, 4);
+    const setup = readRegion(0x139f8, 4);
+    if (mfr && !bytesEqual(mfr, stock.subarray(0x1372c - APP_START, 0x1372c - APP_START + 4))) {
       variant = "switch1";
-    } else if (sw2Setup && bytesEqual(readRegion(Number(sw2Setup.flash_addr), 4) || new Uint8Array(0), hexToBytes(sw2Setup.data_hex))) {
+    } else if (setup && !bytesEqual(setup, stock.subarray(0x139f8 - APP_START, 0x139f8 - APP_START + 4))) {
       variant = "switch2";
     }
+  }
+  if (!variant && !isAllBytes(tail, 0xff)) {
+    variant = "switch2";
   }
 
   let xbox = null;
@@ -740,10 +766,14 @@ export function detectInstalledConfig(appAndTail, distDocs, stock = null) {
     // Stock v1.10 halfword at 0x0f71c (.hook_home_ring_init) is 0xa210.
     const hasPatchedInit = initBytes && readU16LE(initBytes, 0) !== 0xa210;
     if (hasPatchedInit) {
-      const region = variant === "switch2"
-        ? tail
-        : readRegion(0x0a040, 12224);
-      const ticks = region ? scanHomeRingPair(region) : null;
+      const cave = readRegion(0x0a040, 12224);
+      const regions = variant === "switch2" ? [tail, cave] : [cave, tail];
+      let ticks = null;
+      for (const r of regions) {
+        if (!r) continue;
+        ticks = scanHomeRingPair(r);
+        if (ticks !== null) break;
+      }
       if (ticks !== null) {
         const pct = Number(((ticks * 100) / HOME_RING_PWM_PERIOD).toFixed(2));
         homeRingMode = "pwm";

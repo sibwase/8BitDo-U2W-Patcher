@@ -167,6 +167,36 @@ jobs:
           if (detOld.kind !== "older" || detOld.variant !== "switch2" || detOld.xbox !== "elite-legacy" || detOld.homeRingPct !== 100) {
             throw new Error(`detectInstalledConfig older fallback failed: ${JSON.stringify(detOld)}`);
           }
+          // Smoke-test switch1 exact & older fallback with .cave_ext populated and 1% PWM.
+          const sw1Doc = distDocs.switch1;
+          const fakeSw1 = new Uint8Array(IMAGE_SIZE + 0x800);
+          fakeSw1.fill(0xff, IMAGE_SIZE);
+          for (const sec of [...sw1Doc.sections, ...sw1Doc.options.xbox.choices["elite-legacy"].sections]) {
+            const addr = Number(sec.flash_addr);
+            const hex = sec.data_hex;
+            for (let i = 0; i < hex.length; i += 2) {
+              fakeSw1[addr - APP_START + (i >> 1)] = parseInt(hex.slice(i, i + 2), 16);
+            }
+          }
+          // Rewrite the Home Ring [duty_on, duty_zero] word inside .cave to 1% (100 ticks / 10000).
+          const caveStart = 0x0a040 - APP_START;
+          for (let i = caveStart; i + 8 <= caveStart + 12224; i += 4) {
+            const dv = new DataView(fakeSw1.buffer);
+            if (dv.getUint32(i, true) === 0x27102710 && dv.getUint32(i + 4, true) === 0x27100000) {
+              dv.setUint32(i, 0x27100064, true);
+              break;
+            }
+          }
+          const detSw1 = detectInstalledConfig(fakeSw1, distDocs, null);
+          if (detSw1.kind !== "exact" || detSw1.variant !== "switch1" || detSw1.xbox !== "elite-legacy" || detSw1.homeRingPct !== 1) {
+            throw new Error(`detectInstalledConfig switch1 failed: ${JSON.stringify(detSw1)}`);
+          }
+          const olderSw1 = fakeSw1.slice();
+          olderSw1[IMAGE_SIZE] ^= 0xff;
+          const detOldSw1 = detectInstalledConfig(olderSw1, distDocs, null);
+          if (detOldSw1.kind !== "older" || detOldSw1.variant !== "switch1" || detOldSw1.xbox !== "elite-legacy" || detOldSw1.homeRingPct !== 1) {
+            throw new Error(`detectInstalledConfig switch1 older fallback failed: ${JSON.stringify(detOldSw1)}`);
+          }
           const r = buildBootPacket(CMD_READ, { addr: 0x5000, length: 46 });
           if (r[13] !== 0x00 || r[14] !== 0x50) throw new Error("read addr");
           // Smoke-test U2W 2.4G dongle helpers.
