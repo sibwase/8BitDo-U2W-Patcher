@@ -33,6 +33,7 @@ const uint8_t stock_hid_name[26] = "Stock name";
 
 volatile uint8_t g_elite_test_mode_latch, g_elite_test_output_report_ref;
 volatile uint32_t g_elite_test_raw_buttons;
+volatile uint32_t g_elite_test_raw_axes[2];
 uint8_t elite_map_ram[113], elite_pnp_ram[7], elite_name_ram[26];
 uint8_t elite_hidmap_ram[MAP_LEN];
 
@@ -115,12 +116,14 @@ static void test_report(void) {
     uint8_t stock[33] = {
         7, 0x00, 0x80, 0xff, 0x12, 0x40, 0xff, 0xff, 0xff, 3,
     };
-    uint8_t report[REPORT_SIZE];
+    _Alignas(4) uint8_t report[REPORT_SIZE];
 
     memset(report, 0xaa, sizeof(report));
     g_elite_test_raw_buttons = 0u;
+    g_elite_test_raw_axes[0] = (0x7fffu << 16) | 0x7fffu; /* X: ~0x7fff = 0x8000 (center) */
+    g_elite_test_raw_axes[1] = (0x5678u << 16) | 0x1234u; /* RX: ~0x1234 = 0xedcb */
     elite_pack_report(report, stock);
-    const uint8_t head[15] = {0, 0, 0x80, 0x80, 0xff, 0xff, 0x12, 0x12, 0xff, 3, 1, 1, 8, 0xdb, 0x7c};
+    const uint8_t head[15] = {0x00, 0x80, 0xff, 0x7f, 0xcb, 0xed, 0x78, 0x56, 0xff, 3, 1, 1, 8, 0xdb, 0x7c};
     assert(memcmp(report, head, sizeof(head)) == 0);
 
 #ifdef ELITE_MODERN

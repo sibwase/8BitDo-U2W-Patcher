@@ -10,18 +10,22 @@ void elite_gatt_init(void);
 int elite_notify_hook(uint16_t conn, uint16_t handle, const uint8_t *value, int len);
 int elite_rumble_hook(void *p);
 
+extern volatile uint32_t g_elite_test_raw_axes[2];
+
 static void test_examples(void) {
     uint8_t stock[33] = {
         7, 0x00, 0x80, 0xff, 0x12, 0x40, 0xff, 0xff, 0xff, 3, 0, 0, 0, 0,
         0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x21, 0x43, 0x65, 0x87,
     };
     const uint8_t expected[38] = {
-        0, 0, 0x80, 0x80, 0xff, 0xff, 0x12, 0x12, 0xff, 3, 1, 1,
+        0xef, 0xcd, 0x34, 0x12, 0xaa, 0x55, 0x99, 0x88, 0xff, 3, 1, 1,
         8, 0xdb, 0x7c, 0, 0x0f, 0, 0, 0, 0, 0,
         0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x21, 0x43, 0x65, 0x87,
         0, 0, 0, 0,
     };
-    uint8_t report[38];
+    g_elite_test_raw_axes[0] = (0x1234u << 16) | 0x3210u; /* ~0x3210 = 0xcdef */
+    g_elite_test_raw_axes[1] = (0x8899u << 16) | 0xaa55u; /* ~0xaa55 = 0x55aa */
+    _Alignas(4) uint8_t report[38];
     memset(report, 0xff, sizeof(report));
     elite_pack_report(report, stock);
     assert(memcmp(report, expected, sizeof(report)) == 0);
@@ -58,8 +62,12 @@ static void test_examples(void) {
 #define REPORT_SIZE 38u
 
 static void ref_pack_report(uint8_t out[38], const uint8_t stock[33]) {
-    for (unsigned i = 0; i < 4u; ++i) {
-        out[i * 2u] = out[i * 2u + 1u] = stock[i + 1u];
+    for (unsigned i = 0; i < 2u; ++i) {
+        uint32_t v = g_elite_test_raw_axes[i] ^ 0x0000ffffu;
+        out[i * 4u + 0u] = (uint8_t)v;
+        out[i * 4u + 1u] = (uint8_t)(v >> 8);
+        out[i * 4u + 2u] = (uint8_t)(v >> 16);
+        out[i * 4u + 3u] = (uint8_t)(v >> 24);
     }
     for (unsigned i = 0; i < 2u; ++i) {
         uint8_t trigger = stock[6u - i];
@@ -111,6 +119,7 @@ const uint8_t stock_hid_name[26] = "Stock name";
 
 volatile uint8_t g_elite_test_mode_latch, g_elite_test_output_report_ref;
 volatile uint32_t g_elite_test_raw_buttons;
+volatile uint32_t g_elite_test_raw_axes[2];
 uint8_t elite_map_ram[113], elite_pnp_ram[7], elite_name_ram[26];
 static uint8_t ref_map_ram[113], ref_pnp_ram[7], ref_name_ram[26];
 static uint8_t ref_output_report_ref;
@@ -160,7 +169,7 @@ static uint8_t random_byte(void) {
 }
 
 static void check_report(const uint8_t stock[33]) {
-    uint8_t expected[REPORT_SIZE], actual[REPORT_SIZE];
+    _Alignas(4) uint8_t expected[REPORT_SIZE], actual[REPORT_SIZE];
     memset(expected, 0x5a, sizeof(expected));
     memset(actual, 0xa5, sizeof(actual));
     ref_pack_report(expected, stock);
@@ -172,6 +181,10 @@ static void test_report_differential(void) {
     uint8_t stock[33];
     for (unsigned trial = 0; trial < 1000000u; ++trial) {
         for (unsigned i = 0; i < sizeof(stock); ++i) stock[i] = random_byte();
+        for (unsigned i = 0; i < 2u; ++i) {
+            g_elite_test_raw_axes[i] = ((uint32_t)random_byte() << 24) | ((uint32_t)random_byte() << 16)
+                                     | ((uint32_t)random_byte() << 8)  | random_byte();
+        }
         check_report(stock);
     }
     for (unsigned value = 0; value < 256u; ++value) {

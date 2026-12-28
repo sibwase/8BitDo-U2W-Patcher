@@ -13,6 +13,8 @@ extern volatile uint8_t g_elite_test_mode_latch, g_elite_test_output_report_ref;
 #define elite_fill(dst, v, len) memset((dst), (v), (len))
 extern volatile uint32_t g_elite_test_raw_buttons;
 #define ELITE_RAW_BUTTONS g_elite_test_raw_buttons
+extern volatile uint32_t g_elite_test_raw_axes[2];
+#define ELITE_RAW_AXES g_elite_test_raw_axes
 #else
 extern void stock_copy_bytes(void *dst, const void *src, unsigned len);
 #define ELITE_MODE_LATCH S2_STOCK_BT
@@ -23,6 +25,8 @@ extern void stock_fill_bytes(void *dst, unsigned value, unsigned len);
 #define elite_fill(dst, v, len) stock_fill_bytes((dst), (v), (len))
 /* Raw button word; bit 27 is the physical Square (Map) button (as in s2_proto.c). */
 #define ELITE_RAW_BUTTONS (*(const volatile uint32_t *)0x00845fe8u)
+/* Raw unsigned 16-bit LE axis pairs: [0]=LX|(LY<<16), [1]=RX|(RY<<16). */
+#define ELITE_RAW_AXES ((const volatile uint32_t *)0x00846d48u)
 #endif
 
 #ifdef ELITE_MODERN
@@ -39,9 +43,11 @@ extern void stock_fill_bytes(void *dst, unsigned value, unsigned len);
 #endif
 
 void elite_pack_report(uint8_t out[ELITE_REPORT_SIZE], const uint8_t stock[33]) {
-    for (unsigned i = 0; i < 4u; ++i) {
-        out[i * 2u] = out[i * 2u + 1u] = stock[i + 1u];
-    }
+    const volatile uint32_t *axes = ELITE_RAW_AXES;
+    uint32_t *dst = (uint32_t *)(void *)out; /* callers 4-byte align out[] */
+    uint32_t flip = 0x0000ffffu;             /* invert X/RX for HID right=+ */
+    dst[0] = axes[0] ^ flip;
+    dst[1] = axes[1] ^ flip;
     for (unsigned i = 0; i < 2u; ++i) {
         uint8_t trigger = stock[6u - i];
         out[8u + i * 2u] = (uint8_t)((trigger << 2) | (trigger >> 6));
@@ -280,7 +286,7 @@ void elite_gatt_init(void) {
 }
 
 int elite_notify_hook(uint16_t conn, uint16_t handle, const uint8_t *value, int len) {
-    uint8_t report[ELITE_REPORT_SIZE];
+    uint8_t report[ELITE_REPORT_SIZE] __attribute__((aligned(4)));
     if (ELITE_MODE_LATCH >= S2_BT_ELITE_LATCH) {
         elite_pack_report(report, value);
         value = report;
