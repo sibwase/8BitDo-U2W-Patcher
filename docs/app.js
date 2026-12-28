@@ -1444,7 +1444,76 @@ function loadGamepadSession(gpKey) {
   state.restSinceR = 0;
 }
 
-function selectGamepad(index, { refreshBadge = true } = {}) {
+function parseGamepadVidPid(gpId) {
+  const s = String(gpId || "");
+  let m = s.match(/vendor:\s*([0-9a-f]+)\s+product:\s*([0-9a-f]+)/i);
+  if (m) return { vid: parseInt(m[1], 16), pid: parseInt(m[2], 16) };
+  m = s.match(/^([0-9a-f]{4})-([0-9a-f]{4})-/i);
+  if (m) return { vid: parseInt(m[1], 16), pid: parseInt(m[2], 16) };
+  return null;
+}
+
+function isMotionCapableHid(dev) {
+  return Boolean(dev && ((dev.vendorId === VID && dev.productId !== BOOT_PID) || dev.vendorId === NINTENDO_VID));
+}
+
+function pickMotionDeviceForGamepad(gp, pads, devs) {
+  const motionDevs = (devs || []).filter(isMotionCapableHid);
+  if (!motionDevs.length) return null;
+  if (!gp) return motionDevs[0];
+  const vp = parseGamepadVidPid(gp.id);
+  if (!vp) return motionDevs[0];
+  const sameVp = motionDevs.filter((d) => d.vendorId === vp.vid && d.productId === vp.pid);
+  if (!sameVp.length) return null;
+  if (sameVp.length === 1) {
+    const samePads = (pads || []).filter((p) => {
+      const pvp = parseGamepadVidPid(p.id);
+      return pvp && pvp.vid === vp.vid && pvp.pid === vp.pid;
+    });
+    if (samePads.length <= 1) return sameVp[0];
+  }
+  const gpLower = String(gp.id || "").toLowerCase();
+  const named = sameVp.filter((d) => {
+    const pn = String(d.productName || "").trim().toLowerCase();
+    return pn && (gpLower === pn || gpLower.startsWith(`${pn} (`));
+  });
+  if (named.length === 1) return named[0];
+  const samePads = (pads || []).filter((p) => {
+    const pvp = parseGamepadVidPid(p.id);
+    return pvp && pvp.vid === vp.vid && pvp.pid === vp.pid;
+  });
+  const ord = samePads.findIndex((p) => p.index === gp.index);
+  if (ord >= 0 && ord < sameVp.length) return sameVp[ord];
+  return null;
+}
+
+async function syncMotionToGamepad(gp) {
+  if (!("hid" in navigator) || state.activeTab !== "diagnostics" || state.pad || state.donglePad) return;
+  const reqIndex = gp ? gp.index : null;
+  try {
+    const devs = await navigator.hid.getDevices();
+    const active = getActiveGamepad();
+    if (state.activeTab !== "diagnostics" || state.pad || state.donglePad) return;
+    if ((active ? active.index : null) !== reqIndex) return;
+    const pads = getConnectedGamepads();
+    const target = pickMotionDeviceForGamepad(active, pads, devs);
+    if (!target) {
+      if (state.motionDev || state.motionAttaching) {
+        await detachMotion();
+        clearMotionUi();
+      }
+      return;
+    }
+    if (state.motionDev === target) return;
+    const owned = !(state.tunePad && state.tunePad.device === target);
+    await attachMotionDevice(target, owned);
+  } catch (err) {
+    log(`Motion switch skipped: ${err.message}`);
+  }
+}
+
+function selectGamepad(index, { refreshBadge = true, syncMotion = true } = {}) {
+  const prevIndex = state.gpSelectedIndex;
   state.gpSelectedIndex = index;
   state.gpListSig = "";
   state.gpLastId = "";
@@ -1453,6 +1522,9 @@ function selectGamepad(index, { refreshBadge = true } = {}) {
   if (next) {
     state.gpMode = detectControllerMode(next.id, { tuneInfo: state.tuneInfo });
     if (refreshBadge) updateBadge();
+    if (syncMotion && next.index !== prevIndex) {
+      syncMotionToGamepad(next);
+    }
   }
   return next;
 }
@@ -2087,7 +2159,10 @@ function updateMotionUi(sample) {
   setSignedBar("m-gy-bar", sample.gy, sample.scaleG);
   setSignedBar("m-gz-bar", sample.gz, sample.scaleG);
   const pill = $("motion-source-pill");
-  pill.textContent = sample.source;
+  const multiName = getConnectedGamepads().length >= 2 && state.motionDev?.productName
+    ? ` · ${state.motionDev.productName}`
+    : "";
+  pill.textContent = `${sample.source}${multiName}`;
   pill.className = "pill ok";
   const battNote = sample.battery !== null ? ` · raw battery=${sample.battery}` : "";
   $("motion-meta").textContent = `Packets: ${state.motionCount}${battNote}`;
@@ -2258,25 +2333,30 @@ async function attachMotionDevice(dev, owned) {
     if (gen !== state.motionGen) return;
   }
   const pill = $("motion-source-pill");
-  pill.textContent = `Listening (${detectControllerMode("", { vendorId: dev.vendorId, productId: dev.productId })})`;
+  const label = dev.productName || detectControllerMode("", { vendorId: dev.vendorId, productId: dev.productId });
+  pill.textContent = `Listening (${label})`;
   pill.className = "pill accent";
-  log(`Motion sensor attached: VID=0x${dev.vendorId.toString(16)} PID=0x${dev.productId.toString(16)}`);
+  log(`Motion sensor attached: ${label} (VID=0x${dev.vendorId.toString(16)} PID=0x${dev.productId.toString(16)})`);
   updateBadge();
 }
 
 async function tryAutoAttachMotion() {
   if (!("hid" in navigator) || state.motionDev || state.motionAttaching || state.pad) return;
   try {
-    if (state.tunePad) {
-      await attachMotionDevice(state.tunePad.device, false);
-      return;
-    }
     const devs = await navigator.hid.getDevices();
-    const candidate = devs.find(
-      (d) => (d.vendorId === VID && d.productId !== BOOT_PID) || d.vendorId === NINTENDO_VID
-    );
+    const pads = getConnectedGamepads();
+    const active = getActiveGamepad();
+    if (state.tunePad) {
+      const tuneMatch = pickMotionDeviceForGamepad(active, pads, [state.tunePad.device]);
+      if (tuneMatch || !active) {
+        await attachMotionDevice(state.tunePad.device, false);
+        return;
+      }
+    }
+    const candidate = pickMotionDeviceForGamepad(active, pads, devs);
     if (candidate) {
-      await attachMotionDevice(candidate, true);
+      const owned = !(state.tunePad && state.tunePad.device === candidate);
+      await attachMotionDevice(candidate, owned);
     }
   } catch (err) {
     log(`Motion auto-attach skipped: ${err.message}`);
@@ -2729,7 +2809,11 @@ function setupDialogsAndButtons() {
   });
 
   $("motion-connect-btn").onclick = () => runJob(async () => {
-    if (state.tunePad) {
+    const active = getActiveGamepad();
+    const tuneMatch = state.tunePad
+      ? pickMotionDeviceForGamepad(active, getConnectedGamepads(), [state.tunePad.device])
+      : null;
+    if (state.tunePad && (!active || tuneMatch)) {
       await attachMotionDevice(state.tunePad.device, false);
       setStatus("Listening for IMU packets on connected controller", "ok", null);
       return;
