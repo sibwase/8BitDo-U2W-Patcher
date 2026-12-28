@@ -14,6 +14,9 @@ Fixes stock v1.06's Switch Pro USB 0x30 report throttling (62.5 Hz -> 125 Hz):
 Also fixes the Switch-mode stick centre: stock sends 0xfff - (raw >> 4) = 0x800 at rest, but its
 factory calibration (SPI 0x603d) claims 0x7f0, so hosts see every stick about 0.8% off centre.
 
+And sends Square (the Map button) as Capture in Switch mode and as button 16 in D-Input. The controller
+needs this repo's firmware for that: stock firmware never sends the button to the dongle.
+
 Safety:
   - Dry-run by default; pass --execute to write flash.
   - Verifies logical PID 0x6013, pinned bootloader SHA-256, and stock v1.06
@@ -83,6 +86,44 @@ STICK_PATCHES = {
     0x9D17: (_STOCK * 2, _CENTRE * 2),  # initial 0x30 report
 }
 
+# Switch-mode button packing: the code for Home, Minus and Plus, rewritten to the same size with Square added.
+# r3 = buttons, [sp, #20] = 0x30 report buttons; r0, r1 and r3 are free afterwards.
+CAPTURE_PATCH = {
+    0x6914: (
+        bytes.fromhex("99f304c580a149f1053801030531" "19f704c580a149f0053801030531"
+                      "d9f704c580a39bf005390b030533"),
+        struct.pack(
+            "<21H",
+            0x3805,                          # r0 = [sp, #20]
+            0xF399, 0xC502, 0xA180, 0xF149, 0x0308,  # if (r3 & 1 << 17) r0 |= 0x1000   Home
+            0xF719, 0xC502, 0xA180, 0xF049, 0x0308,  # if (r3 & 1 << 3)  r0 |= 0x100    Minus
+            0xF119, 0xC502, 0xA180, 0xF189, 0x0308,  # if (r3 & 1 << 27) r0 |= 0x2000   Square -> Capture
+            0xA101, 0x0019, 0xF249, 0x0308,          # r0 |= (r3 & 1) << 9              Plus
+            0x3005,                          # [sp, #20] = r0
+        ),
+    ),
+}
+
+# D-Input button packing: the code for one stick click, Home and Minus, rewritten to the same size with Square added
+# as button 16, which the stock report descriptor declares but never uses.
+# r3 = buttons, [sp, #84] = report buttons; r0, r1 and r2 are free afterwards.
+DINPUT_SQUARE_PATCH = {
+    0x6AD2: (
+        bytes.fromhex("59f704c580a2d2f115390a031532" "9af304c580a252f115390a031532"
+                      "19f704c580a2d2f015390a031532"),
+        struct.pack(
+            "<21H",
+            0x3815,                          # r0 = [sp, #84]
+            0xF759, 0xC502, 0xA180, 0xF1C9, 0x0308,  # if (r3 & 1 << 2)  r0 |= 0x4000   Stick click
+            0xF399, 0xC502, 0xA180, 0xF149, 0x0308,  # if (r3 & 1 << 17) r0 |= 0x1000   Home
+            0xF119, 0xC502, 0xA180, 0xF209, 0x0308,  # if (r3 & 1 << 27) r0 |= 0x8000   Square -> button 16
+            0xA108, 0x0019, 0xF1C9, 0x0308,          # r0 |= (r3 & 8) << 7              Minus
+            0x3015,                          # [sp, #84] = r0
+        ),
+    ),
+}
+BUTTON_PATCHES = CAPTURE_PATCH | DINPUT_SQUARE_PATCH
+
 # Optional combined 2.4G stick + IMU packets (patches/u2w_dongle): hook image offsets and stock bytes.
 RF_PATCH_FORMAT = "u2w-dongle-rf-patch-v1"
 # None may be in flash sector 0x5000: the bootloader needs its header to auto-restore from staging.
@@ -137,9 +178,9 @@ def build_125hz_image(stock: bytes) -> bytes:
         )
     buf = bytearray(stock)
     buf[PATCH_OFF : PATCH_OFF + 2] = PATCH_125HZ_INSN
-    for off, (old, new) in STICK_PATCHES.items():
+    for off, (old, new) in (STICK_PATCHES | BUTTON_PATCHES).items():
         if buf[off : off + len(old)] != old:
-            raise ValueError(f"unexpected stick data at +{off:#x}: {buf[off : off + len(old)].hex()}")
+            raise ValueError(f"unexpected bytes at +{off:#x}: {buf[off : off + len(old)].hex()}")
         buf[off : off + len(new)] = new
     return fix_dongle_checksums(buf)
 
@@ -172,7 +213,7 @@ def without_patches(app: bytes) -> bytes:
     buf = bytearray(app)
     if buf[PATCH_OFF : PATCH_OFF + 2] == PATCH_125HZ_INSN:
         buf[PATCH_OFF : PATCH_OFF + 2] = STOCK_INSN
-    for off, (old, new) in STICK_PATCHES.items():
+    for off, (old, new) in (STICK_PATCHES | BUTTON_PATCHES).items():
         if buf[off : off + len(new)] == new:
             buf[off : off + len(old)] = old
     for off, stock_bytes in RF_HOOKS.values():

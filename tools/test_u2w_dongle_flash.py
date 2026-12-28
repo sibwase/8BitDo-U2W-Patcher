@@ -85,7 +85,7 @@ def main() -> None:
     img[df.PATCH_OFF : df.PATCH_OFF + 2] = df.STOCK_INSN
     for off, stock_bytes in df.RF_HOOKS.values():
         img[off : off + len(stock_bytes)] = stock_bytes
-    for off, (stock_bytes, _) in df.STICK_PATCHES.items():
+    for off, (stock_bytes, _) in (df.STICK_PATCHES | df.BUTTON_PATCHES).items():
         img[off : off + len(stock_bytes)] = stock_bytes
     img[0x08:0x0C] = b"KNLT"
     struct.pack_into("<I", img, 0x18, 0x9D74)
@@ -93,11 +93,18 @@ def main() -> None:
     stock = df.fix_dongle_checksums(img)
     df.STOCK_IMAGE_SHA256 = df.sha256(stock)
     patched = df.build_125hz_image(stock)
-    assert all(patched[o : o + len(new)] == new for o, (_, new) in df.STICK_PATCHES.items())
+    assert all(patched[o : o + len(new)] == new for o, (_, new) in (df.STICK_PATCHES | df.BUTTON_PATCHES).items())
     # What earlier versions of this tool installed: 125 Hz without the stick centre fix
     old_125hz = bytearray(stock)
     old_125hz[df.PATCH_OFF : df.PATCH_OFF + 2] = df.PATCH_125HZ_INSN
     old_125hz = df.fix_dongle_checksums(old_125hz)
+    # ... with the stick centre fix but without Square, and with Square only in Switch mode (v1.0.0)
+    old_square = []
+    for undo in (df.BUTTON_PATCHES, df.DINPUT_SQUARE_PATCH):
+        old = bytearray(patched)
+        for off, (stock_bytes, _) in undo.items():
+            old[off : off + len(stock_bytes)] = stock_bytes
+        old_square.append(df.fix_dongle_checksums(old))
     other = bytes([stock[0] ^ 1]) + stock[1:]
 
     pad: FakePad | None = None
@@ -200,6 +207,7 @@ def main() -> None:
                 (rf, rf2, ("--rf-patch", "rf2.json")), (rf, hz125, ()), (rf, plain, ("--restore",)),
                 (plain, hz125, ()),
                 (old_125hz.ljust(region, b"\xff"), hz125, ()),
+                *((old.ljust(region, b"\xff"), hz125, ()) for old in old_square),
             ):
                 start = make_flash(old, stock, metadata())
                 pad = FakePad(start)
