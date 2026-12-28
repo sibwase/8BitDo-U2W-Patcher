@@ -106,11 +106,16 @@ static uint8_t sw1_bat_conn_byte(uint8_t pct) {
     return (uint8_t)(step << 4);
 }
 
+static uint16_t sw1_u8_to_u12(uint8_t v) {
+    /* 8-bit resting values (127/128) expand to 0x7f7/0x808 (-0.44%/+0.39%) instead of
+     * 0x800; with inner deadzone 0x001, macOS Games.app stalls focus navigation on Up/Right. */
+    if (v == 127u || v == 128u) return 0x800u;
+    return (uint16_t)(((uint16_t)v << 4) | (v >> 4));
+}
+
 static void sw1_pack_stick12(uint8_t dst[3], uint32_t raw) {
-    uint8_t x8 = (uint8_t)(255u - ((raw >> 8) & 0xffu));
-    uint8_t y8 = (uint8_t)(255u - ((raw >> 24) & 0xffu));
-    uint16_t xv = (uint16_t)(((uint16_t)x8 << 4) | (x8 >> 4));
-    uint16_t yv = (uint16_t)(((uint16_t)y8 << 4) | (y8 >> 4));
+    uint16_t xv = sw1_u8_to_u12((uint8_t)(255u - ((raw >> 8) & 0xffu)));
+    uint16_t yv = sw1_u8_to_u12((uint8_t)(255u - ((raw >> 24) & 0xffu)));
     dst[0] = (uint8_t)(xv & 0xffu);
     dst[1] = (uint8_t)(((yv & 0x0fu) << 4) | ((xv >> 8) & 0x0fu));
     dst[2] = (uint8_t)((yv >> 4) & 0xffu);

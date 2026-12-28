@@ -370,6 +370,10 @@ int main(void) {
     assert(last_noti_buf[3] == 0x20u); /* Capture */
     assert(last_noti_buf[4] == (0x02u | 0x04u)); /* Up + Right */
     assert(last_noti_buf[5] == 0xffu && last_noti_buf[6] == 0x0fu && last_noti_buf[7] == 0x00u);
+    assert(unpack_stick12_x(&last_noti_buf[8]) == 0x800u && unpack_stick12_y(&last_noti_buf[8]) == 0x800u);
+    mock_ls = (0x7fu << 8) | (0x7fu << 24);
+    sw1_send_input_report();
+    assert(unpack_stick12_x(&last_noti_buf[5]) == 0x800u && unpack_stick12_y(&last_noti_buf[5]) == 0x800u);
     for (unsigned f = 0; f < 3u; f++) {
         const uint8_t *im = &last_noti_buf[12u + f * 12u];
         assert(get_i16(&im[0]) == -526 && get_i16(&im[2]) == -100 && get_i16(&im[4]) == 4120);
