@@ -13,13 +13,13 @@ Unofficial open-source Telink `TLSR8258` firmware patch for the **8BitDo Ultimat
 ## Features (v1.10)
 
 - **Native Nintendo Switch 2 Pro BLE** (`switch2`, default) — CSA #2, 2M PHY, 5 ms polling, USB-only `CONFIRM_LTK` stored-bond shortcut (BLE peers must run `0x15/04`), flash bond persistence, Home wake, 6-axis IMU, HD Rumble 2, GL/GR paddles, and Capture.
-- **Optional Switch 1 Pro BLE HOGP** (`--variant switch1`) — BLE (`057e:2009`) for macOS/Linux/PC with a unique MAC-based SPI `0x6000` serial (prevents duplicate entries on macOS Game Controllers), omitted optional Manufacturer Name (`0x2A29`) for faster reconnects (GAP name `Pro Controller` unchanged), and wired Switch 1 Pro USB. Also includes **1000 Hz wired D-Input + 400 Hz IMU + EP4/EP5 rumble-buffer fix**, **CH32X035 stick-freeze workaround (`peer_uart.c`)**, and **Combined RF 2.4G packets (`rf_combo.c`, 400 Hz IMU / ~858–910 stick updates/s with the Combined RF dongle patch)**. (`switch2` keeps Home Ring PWM + Live Tuning without these three additions due to tight cave space.)
+- **Optional Switch 1 Pro BLE HOGP** (`--variant switch1`) — BLE (`057e:2009`) for macOS/Linux/PC with a unique MAC-based SPI `0x6000` serial (prevents duplicate entries on macOS Game Controllers), omitted optional Manufacturer Name (`0x2A29`) for faster reconnects (GAP name `Pro Controller` unchanged), and wired Switch 1 Pro USB. Also includes **133 Hz Bluetooth connection-event pacing** (8BitDo, Xbox, and Switch 1 modes), **1000 Hz wired D-Input + 400 Hz IMU + EP4/EP5 rumble-buffer fix**, **CH32X035 stick-freeze workaround (`peer_uart.c`, counting from the first stick frame)**, **Combined RF 2.4G packets (`rf_combo.c`, 400 Hz IMU / ~858–910 stick updates/s with the Combined RF dongle patch)**, and **Square button support** (Capture in 2.4G Switch mode and button 16 in D-Input when paired with the updated dongle). (`switch2` keeps Home Ring PWM + Live Tuning without the `rf_combo`, `peer_uart`, 1000 Hz wired D-Input, and 133 Hz BT pacing additions due to tight cave space.)
 - **333 Hz IMU polling & 2.4G RF starvation fix** — lowers Telink `UART cmd 0x17` IMU polling from 7.5 ms (133.3 Hz) to 3.0 ms (333 Hz) across wireless and wired modes (stays below BMI160 400 Hz and ICM-42670-type 800 Hz ODR), and caps queued `type-5` stick/button entries in the 4-slot 2.4G RF TX ring at 2 while always admitting one packet so buttons stay responsive.
 - **4 universal Bluetooth slots** (`Home + Up/Down/Left/Right`) with independent modes, MACs, and bonds — keeps Stock 8BitDo, Xbox, and Switch modes side by side.
 - **Xbox BLE mode** (`--xbox series | elite | elite-legacy`) — native XInput on Windows (`series`/`elite`), independent `P1`–`P4` paddles on Windows/Linux Steam (`elite`) or Apple platforms (`elite-legacy`).
 - **Wired USB Nintendo Switch modes** — hold **`Y`** while plugging in for wired Pro Controller 2 (`switch2`) or Switch 1 Pro (`switch1`) with auto console detection.
 - **Configurable Home Ring PWM & live USB tuning** — default `100%` PWM (`--home-ring 0..100|stock`), live Home Ring & Rumble strength in the WebHID **Tuning** tab (2% steps, 1 s test pulse; sliders disabled until connected), and cable battery readout in wired D-Input (`Hold B + USB`).
-- **Lower BLE input lag & Linux Steam fix** — caps stale TX-FIFO backlog and fixes stock PnP ID Vendor Source (`0x12` → `0x02`) so Steam Input gets gyro and extra buttons over Bluetooth.
+- **Lower BLE input lag & Linux Steam fix** — caps stale TX-FIFO backlog, times Bluetooth reports to the connection event on `switch1` (133 Hz vs 115–120 Hz), and fixes stock PnP ID Vendor Source (`0x12` → `0x02`) so Steam Input gets gyro and extra buttons over Bluetooth.
 
 ## Which Bluetooth Mode to Use
 
@@ -87,7 +87,7 @@ Unplug USB and power-cycle when done.
   ```
 - **Re-pairing note:** after changing `--xbox`, remove the old Bluetooth pairing on the host. On macOS, reassign the slot (`D-pad + X + Home`) if an old HID name is cached.
 - **`xpadneo`:** non-Steam games may see shifted buttons under `xpadneo`; prefer `hid-microsoft` or Stock 8BitDo mode.
-- **Hardware note:** holding a paddle and pressing **Square** clears that paddle's mapping (stock 8BitDo behavior).
+- **Hardware note:** holding a paddle and pressing **Square** clears that paddle's mapping (stock 8BitDo behavior). In D-Input mode, Square is also reported as **button 16** (usable by external remappers; Steam/SDL ignores button 16). In 2.4G Switch mode, Square is sent as **Capture** when both controller and dongle are updated.
 
 ## Why No Switch 1 Bluetooth on Real Switch 1 Consoles?
 
