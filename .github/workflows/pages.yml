@@ -56,6 +56,7 @@ jobs:
             DONGLE_PATCH_OFF,
             DONGLE_RF_HOOKS,
             DONGLE_RF_PATCH_FORMAT,
+            DONGLE_BUTTON_PATCHES,
             DONGLE_STICK_PATCHES,
             DONGLE_STOCK_INSN,
             DONGLE_TAIL_SIZE,
@@ -192,12 +193,13 @@ jobs:
           if (rfDoc.format !== DONGLE_RF_PATCH_FORMAT) throw new Error("dongle rf format");
           if (rfDoc.tail_hex.length / 2 > DONGLE_TAIL_SIZE || rfDoc.tail_hex.length === 0) throw new Error("dongle rf tail");
           if (!DONGLE_STICK_PATCHES.length) throw new Error("dongle stick patches missing");
+          if (DONGLE_BUTTON_PATCHES.length !== 2) throw new Error("dongle button patches missing");
           const dStockImg = new Uint8Array(DONGLE_IMAGE_SIZE);
           dStockImg.set([0x4b, 0x4e, 0x4c, 0x54], 0x08);
           dStockImg[0x18] = 0x74; dStockImg[0x19] = 0x9d;
           dStockImg[0x1c] = DONGLE_LOGICAL_PID & 0xff; dStockImg[0x1d] = (DONGLE_LOGICAL_PID >>> 8) & 0xff;
           dStockImg.set(DONGLE_STOCK_INSN, DONGLE_PATCH_OFF);
-          for (const { off, old } of DONGLE_STICK_PATCHES) dStockImg.set(old, off);
+          for (const { off, old } of [...DONGLE_STICK_PATCHES, ...DONGLE_BUTTON_PATCHES]) dStockImg.set(old, off);
           for (const { off, stock } of Object.values(DONGLE_RF_HOOKS)) dStockImg.set(stock, off);
           const dStock = fixDongleChecksums(dStockImg);
           const dOld = buildDongleLegacy125HzImage(dStock);

@@ -430,7 +430,7 @@ function renderDongleInfo() {
   if (info.mode === "125hz+rf") {
     addChip(chips, "125 Hz · Combined RF", "ok");
     note.textContent = state.dongleRf
-      ? "Dongle runs 125 Hz Switch Pro, stick center fix, and Combined RF. Unplug and replug if still in bootloader mode"
+      ? "Dongle runs 125 Hz Switch Pro, stick center fix, Square buttons, and Combined RF. Unplug and replug if still in bootloader mode"
       : "Combined RF disabled — click Patch to switch back to standard 125 Hz";
   } else if (info.mode === "125hz") {
     addChip(chips, "125 Hz · Center fix", "ok");
@@ -438,19 +438,24 @@ function renderDongleInfo() {
       ? (info.targetRf
         ? "Ready to add Combined RF packets on top of 125 Hz Switch Pro"
         : `Combined RF patch unavailable: ${info.rfError || "missing patch file"}`)
-      : "Dongle runs 125 Hz Switch Pro with stick center fix. Unplug and replug if still in bootloader mode";
+      : "Dongle runs 125 Hz Switch Pro with stick center fix and Square buttons. Unplug and replug if still in bootloader mode";
   } else if (info.mode === "125hz-old") {
     addChip(chips, "125 Hz (old patch)", "warn");
     note.textContent = state.dongleRf
-      ? "Older 125 Hz patch found — click Patch to add the stick center fix and Combined RF"
-      : "Older 125 Hz patch found (no stick center fix) — click Patch to update";
+      ? "Older 125 Hz patch found — click Patch to add the stick center fix, Square buttons, and Combined RF"
+      : "Older 125 Hz patch found — click Patch to update";
   } else if (info.mode === "stock") {
     addChip(chips, "Stock v1.06 (62.5 Hz)", "");
     note.textContent = state.dongleRf
       ? (info.targetRf
-        ? "Verified stock v1.06 dongle ready for 125 Hz Switch Pro, stick center fix, and Combined RF"
+        ? "Verified stock v1.06 dongle ready for 125 Hz Switch Pro, stick center fix, Square buttons, and Combined RF"
         : `Combined RF patch unavailable: ${info.rfError || "missing patch file"}`)
-      : "Verified stock v1.06 dongle ready for 125 Hz Switch Pro and stick center fix";
+      : "Verified stock v1.06 dongle ready for 125 Hz Switch Pro, stick center fix, and Square buttons";
+  } else if (info.recognized) {
+    addChip(chips, "125 Hz (old patch)", "warn");
+    note.textContent = state.dongleRf
+      ? "Older v1.06 patch found — click Patch to update with Square buttons and Combined RF"
+      : "Older v1.06 patch found — click Patch to update";
   } else {
     addChip(chips, "Other firmware", "warn");
     note.textContent = "Installed app is not stock or patched v1.06. Enable recovery only if recovering an interrupted flash";

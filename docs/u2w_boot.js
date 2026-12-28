@@ -58,6 +58,7 @@ export const PATCH_SECTIONS = [
   [".hook_peer_uart_init", 0x0d8ee, 4],
   [".hook_peer_uart_send", 0x10530, 4],
   [".hook_peer_uart_rx", 0x05992, 4],
+  [".hook_scan_square", 0x0569e, 4],
   [".hook_rf_stick_tx", 0x056be, 4],
   [".hook_profile_leds", 0x057d4, 4],
   [".elite_stack_top", 0x050d4, 4],
@@ -82,6 +83,7 @@ export const PATCH_SECTIONS = [
   [".hook_24g_init", 0x0d9ec, 4],
   [".hook_start_pairing", 0x0e174, 4],
   [".hook_batt_refresh", 0x0e1d0, 4],
+  [".dinput_square", 0x0e2d8, 42],
   [".hook_elite_notify", 0x0e460, 4],
   [".imu_poll_interval", 0x0e5bc, 4],
   [".hook_home_ring_blink_off", 0x0f54a, 12],
@@ -1019,6 +1021,19 @@ export const DONGLE_STICK_PATCHES = [
   // Initial 0x30 report
   { off: 0x9d17, old: hexToBytes(_DONGLE_STK.repeat(2)), next: hexToBytes(_DONGLE_CTR.repeat(2)) },
 ];
+// Switch-mode (0x6914) and D-Input (0x6ad2) button packing rewritten in place to send Square as Capture / button 16.
+export const DONGLE_BUTTON_PATCHES = [
+  {
+    off: 0x6914,
+    old: hexToBytes("99f304c580a149f105380103053119f704c580a149f0053801030531d9f704c580a39bf005390b030533"),
+    next: hexToBytes("053899f302c580a149f1080319f702c580a149f0080319f102c580a189f1080301a1190049f208030530"),
+  },
+  {
+    off: 0x6ad2,
+    old: hexToBytes("59f704c580a2d2f115390a0315329af304c580a252f115390a03153219f704c580a2d2f015390a031532"),
+    next: hexToBytes("153859f702c580a1c9f1080399f302c580a149f1080319f102c580a109f2080308a11900c9f108031530"),
+  },
+];
 // Optional combined 2.4G stick + IMU packet hooks (none in flash sector 0x5000).
 export const DONGLE_RF_HOOKS = {
   hook_rx: { off: 0x12c4, stock: hexToBytes("ff97ce9c") },
@@ -1065,10 +1080,10 @@ export async function buildDongle125HzImage(stock) {
   }
   const buf = new Uint8Array(stock);
   buf.set(DONGLE_PATCH_125HZ_INSN, DONGLE_PATCH_OFF);
-  for (const { off, old, next } of DONGLE_STICK_PATCHES) {
+  for (const { off, old, next } of [...DONGLE_STICK_PATCHES, ...DONGLE_BUTTON_PATCHES]) {
     if (!bytesEqual(buf.subarray(off, off + old.length), old)) {
       throw new Error(
-        `Unexpected dongle stick data at +0x${off.toString(16)}: ${bytesToHex(buf.subarray(off, off + old.length))}`
+        `Unexpected dongle bytes at +0x${off.toString(16)}: ${bytesToHex(buf.subarray(off, off + old.length))}`
       );
     }
     buf.set(next, off);
@@ -1129,7 +1144,7 @@ export function stripDonglePatches(app) {
   if (bytesEqual(buf.subarray(DONGLE_PATCH_OFF, DONGLE_PATCH_OFF + 2), DONGLE_PATCH_125HZ_INSN)) {
     buf.set(DONGLE_STOCK_INSN, DONGLE_PATCH_OFF);
   }
-  for (const { off, old, next } of DONGLE_STICK_PATCHES) {
+  for (const { off, old, next } of [...DONGLE_STICK_PATCHES, ...DONGLE_BUTTON_PATCHES]) {
     if (bytesEqual(buf.subarray(off, off + next.length), next)) {
       buf.set(old, off);
     }
