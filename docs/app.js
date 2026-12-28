@@ -146,6 +146,8 @@ const state = {
   motionDev: null,
   motionOwned: false,
   motionOnReport: null,
+  motionAttaching: false,
+  motionGen: 0,
   motionLast: null,
   motionGamepad: null,
   motionPaddles: { PR: false, PL: false, L4: false, R4: false },
@@ -2103,31 +2105,36 @@ function updateMotionUi(sample) {
 }
 
 async function detachMotion() {
-  if (state.motionDev && state.motionOnReport) {
-    state.motionDev.removeEventListener("inputreport", state.motionOnReport);
-  }
-  if (state.motionDev && state.motionOwned) {
-    try {
-      if (state.motionDev.opened) await state.motionDev.close();
-    } catch {
-      // Ignore unplug close errors.
-    }
-  }
+  state.motionGen++;
+  const prevDev = state.motionDev;
+  const prevOnReport = state.motionOnReport;
+  const prevOwned = state.motionOwned;
   state.motionDev = null;
   state.motionOwned = false;
   state.motionOnReport = null;
+  state.motionAttaching = false;
   state.motionGamepad = null;
   state.motionPaddles = { PR: false, PL: false, L4: false, R4: false };
   state.motionCount = 0;
   state.motionRateTs = [];
   state.motionHz = 0;
   state.motionAvgMs = 0;
+  if (prevDev && prevOnReport) {
+    prevDev.removeEventListener("inputreport", prevOnReport);
+  }
   $("motion-disconnect-btn").disabled = true;
   $("motion-connect-btn").hidden = false;
   const pill = $("motion-source-pill");
   pill.textContent = "Disconnected";
   pill.className = "pill";
   updateBadge();
+  if (prevDev && prevOwned) {
+    try {
+      if (prevDev.opened) await prevDev.close();
+    } catch {
+      // Ignore unplug close errors.
+    }
+  }
 }
 
 function switch1OutputReportLength(dev) {
@@ -2183,17 +2190,37 @@ function clearMotionUi() {
 
 async function attachMotionDevice(dev, owned) {
   await detachMotion();
+  const gen = ++state.motionGen;
+  state.motionAttaching = true;
   clearMotionUi();
   state.motionLast = null;
   state.motionGamepad = null;
-  if (!dev.opened) await dev.open();
+  try {
+    if (!dev.opened) await dev.open();
+  } catch (err) {
+    if (gen === state.motionGen) state.motionAttaching = false;
+    throw err;
+  }
+  if (gen !== state.motionGen) {
+    if (owned) {
+      try {
+        if (dev.opened) await dev.close();
+      } catch {
+        // Ignore close errors for superseded attach attempts.
+      }
+    }
+    return;
+  }
+  const rateTs = [];
   state.motionDev = dev;
   state.motionOwned = owned;
+  state.motionAttaching = false;
   state.motionCount = 0;
-  state.motionRateTs = [];
+  state.motionRateTs = rateTs;
   state.motionHz = 0;
   state.motionAvgMs = 0;
   state.motionOnReport = (ev) => {
+    if (gen !== state.motionGen || state.motionDev !== dev || ev.target !== dev) return;
     const view = ev.data;
     const bytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
     if (dev.vendorId === NINTENDO_VID && dev.productId === 0x2009 && (ev.reportId === 0x30 || (ev.reportId === 0 && bytes[0] === 0x30))) {
@@ -2209,13 +2236,12 @@ async function attachMotionDevice(dev, owned) {
     state.motionLast = sample;
     if (sample.paddles) state.motionPaddles = sample.paddles;
     const now = performance.now();
-    const ts = state.motionRateTs;
-    ts.push(now);
-    while (ts.length > 256 || (ts.length > 2 && now - ts[0] > 1000)) ts.shift();
-    if (ts.length >= 2) {
-      const span = ts[ts.length - 1] - ts[0];
+    rateTs.push(now);
+    while (rateTs.length > 256 || (rateTs.length > 2 && now - rateTs[0] > 1000)) rateTs.shift();
+    if (rateTs.length >= 2) {
+      const span = rateTs[rateTs.length - 1] - rateTs[0];
       if (span > 0) {
-        state.motionAvgMs = span / (ts.length - 1);
+        state.motionAvgMs = span / (rateTs.length - 1);
         state.motionHz = 1000 / state.motionAvgMs;
       }
     }
@@ -2229,6 +2255,7 @@ async function attachMotionDevice(dev, owned) {
   $("motion-connect-btn").hidden = true;
   if (dev.vendorId === NINTENDO_VID && dev.productId === 0x2009) {
     await sendSwitch1EnableImu(dev);
+    if (gen !== state.motionGen) return;
   }
   const pill = $("motion-source-pill");
   pill.textContent = `Listening (${detectControllerMode("", { vendorId: dev.vendorId, productId: dev.productId })})`;
@@ -2238,7 +2265,7 @@ async function attachMotionDevice(dev, owned) {
 }
 
 async function tryAutoAttachMotion() {
-  if (!("hid" in navigator) || state.motionDev || state.pad) return;
+  if (!("hid" in navigator) || state.motionDev || state.motionAttaching || state.pad) return;
   try {
     if (state.tunePad) {
       await attachMotionDevice(state.tunePad.device, false);
@@ -2728,11 +2755,11 @@ function setupDisconnectListener() {
   if (!("hid" in navigator)) return;
   navigator.hid.addEventListener("connect", (ev) => {
     const d = ev.device;
-    if (state.activeTab !== "diagnostics" || state.motionDev || state.pad || state.donglePad) return;
+    if (state.activeTab !== "diagnostics" || state.motionDev || state.motionAttaching || state.pad || state.donglePad) return;
     if (!((d.vendorId === VID && d.productId !== BOOT_PID) || d.vendorId === NINTENDO_VID)) return;
     // Wait briefly so macOS finishes binding the HID driver before WebHID opens it.
     setTimeout(async () => {
-      if (state.activeTab !== "diagnostics" || state.motionDev || state.pad || state.donglePad) return;
+      if (state.activeTab !== "diagnostics" || state.motionDev || state.motionAttaching || state.pad || state.donglePad) return;
       try {
         await attachMotionDevice(d, true);
       } catch (err) {
