@@ -315,8 +315,8 @@ int main(void) {
     const uint8_t mode_3f = 0x3fu;
     send_out01(7u, NULL, 0x03u, &mode_3f, 1u);
     mock_btn = (1u << 13) | (1u << 9) | (1u << 6); /* South (bit13=Xbox A -> 0x01 B) + D-pad Up+Right (hat=1) */
-    mock_ls = (0x00u << 8) | (0x00u << 24); /* Full Right, Full Up (Y=0) */
-    mock_rs = (0x80u << 8) | (0x80u << 24);
+    mock_ls = 0x00000000u; /* Full Right (0xffff), Full Up (0x0000) */
+    mock_rs = 0x7fff7fffu;
     mock_trig = 0u;
     noti_calls = 0;
     sw1_send_input_report();
@@ -358,8 +358,8 @@ int main(void) {
 
     mock_bat = 90u;
     mock_btn = (1u << 13) | (1u << 9) | (1u << 6) | (1u << 16); /* South (bit13=Xbox A -> 0x04 B), Up, Right, Capture */
-    mock_ls = (0x00u << 8) | (0xffu << 24); /* X inv->0xff (0xFFF), Y inv->0x00 (0x000) */
-    mock_rs = (0x80u << 8) | (0x80u << 24);
+    mock_ls = 0xffff0000u; /* X=0x0000 -> 0xfff, Y=0xffff -> 0x000 */
+    mock_rs = 0x7fff7fffu; /* Resting 0x7fff -> exact 0x800 */
     mock_trig = (0x80u << 8) | 0x00u; /* ZR > 0x4d only */
     mock_imu[0] = -526; mock_imu[1] = -100; mock_imu[2] = 4120;
     mock_imu[3] = 200;  mock_imu[4] = -300; mock_imu[5] = 400;
@@ -371,9 +371,11 @@ int main(void) {
     assert(last_noti_buf[4] == (0x02u | 0x04u)); /* Up + Right */
     assert(last_noti_buf[5] == 0xffu && last_noti_buf[6] == 0x0fu && last_noti_buf[7] == 0x00u);
     assert(unpack_stick12_x(&last_noti_buf[8]) == 0x800u && unpack_stick12_y(&last_noti_buf[8]) == 0x800u);
-    mock_ls = (0x7fu << 8) | (0x7fu << 24);
+    /* Verify real 12-bit precision from low byte (not 8-bit duplicated nibbles). */
+    mock_ls = (0x5678u << 16) | 0x1234u;
     sw1_send_input_report();
-    assert(unpack_stick12_x(&last_noti_buf[5]) == 0x800u && unpack_stick12_y(&last_noti_buf[5]) == 0x800u);
+    assert(unpack_stick12_x(&last_noti_buf[5]) == (0xfffu - 0x123u) &&
+           unpack_stick12_y(&last_noti_buf[5]) == (0xfffu - 0x567u));
     for (unsigned f = 0; f < 3u; f++) {
         const uint8_t *im = &last_noti_buf[12u + f * 12u];
         assert(get_i16(&im[0]) == -526 && get_i16(&im[2]) == -100 && get_i16(&im[4]) == 4120);

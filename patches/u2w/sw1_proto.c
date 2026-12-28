@@ -106,16 +106,10 @@ static uint8_t sw1_bat_conn_byte(uint8_t pct) {
     return (uint8_t)(step << 4);
 }
 
-static uint16_t sw1_u8_to_u12(uint8_t v) {
-    /* 8-bit resting values (127/128) expand to 0x7f7/0x808 (-0.44%/+0.39%) instead of
-     * 0x800; with inner deadzone 0x001, macOS Games.app stalls focus navigation on Up/Right. */
-    if (v == 127u || v == 128u) return 0x800u;
-    return (uint16_t)(((uint16_t)v << 4) | (v >> 4));
-}
-
 static void sw1_pack_stick12(uint8_t dst[3], uint32_t raw) {
-    uint16_t xv = sw1_u8_to_u12((uint8_t)(255u - ((raw >> 8) & 0xffu)));
-    uint16_t yv = sw1_u8_to_u12((uint8_t)(255u - ((raw >> 24) & 0xffu)));
+    /* 0x846d48/4c hold unsigned 16-bit LE axis pairs (0x7ff0..0x7fff at rest -> 0x800). */
+    uint16_t xv = (uint16_t)(0xfffu - ((raw >> 4) & 0xfffu));
+    uint16_t yv = (uint16_t)(0xfffu - ((raw >> 20) & 0xfffu));
     dst[0] = (uint8_t)(xv & 0xffu);
     dst[1] = (uint8_t)(((yv & 0x0fu) << 4) | ((xv >> 8) & 0x0fu));
     dst[2] = (uint8_t)((yv >> 4) & 0xffu);
@@ -522,14 +516,14 @@ static int sw1_send_simple_report(void) {
     out[2] = sw1_dpad_hat(btn);
 
     /* Simple mode 16-bit unsigned sticks: 0..65535 (X: right=+, Y: down=+ for HID) */
-    uint8_t lx8 = (uint8_t)(255u - ((ls >> 8) & 0xffu));
-    uint8_t ly8 = (uint8_t)((ls >> 24) & 0xffu);
-    uint8_t rx8 = (uint8_t)(255u - ((rs >> 8) & 0xffu));
-    uint8_t ry8 = (uint8_t)((rs >> 24) & 0xffu);
-    out[3]  = lx8; out[4]  = lx8;
-    out[5]  = ly8; out[6]  = ly8;
-    out[7]  = rx8; out[8]  = rx8;
-    out[9]  = ry8; out[10] = ry8;
+    uint16_t lx16 = (uint16_t)(0xffffu - (ls & 0xffffu));
+    uint16_t ly16 = (uint16_t)(ls >> 16);
+    uint16_t rx16 = (uint16_t)(0xffffu - (rs & 0xffffu));
+    uint16_t ry16 = (uint16_t)(rs >> 16);
+    out[3]  = (uint8_t)lx16; out[4]  = (uint8_t)(lx16 >> 8);
+    out[5]  = (uint8_t)ly16; out[6]  = (uint8_t)(ly16 >> 8);
+    out[7]  = (uint8_t)rx16; out[8]  = (uint8_t)(rx16 >> 8);
+    out[9]  = (uint8_t)ry16; out[10] = (uint8_t)(ry16 >> 8);
 
     uint8_t changed = !s->has_last_simple;
     for (unsigned i = 0; i < SW1_SIMPLE_BODY_LEN; i++) {

@@ -1232,11 +1232,12 @@ S2_EXT_CODE static int s2_send_common_report(uint8_t rep[63], uint8_t pct) {
  * ========================================================================= */
 
 static void pack_stick_word(uint8_t *dst, uint32_t raw) {
-    uint8_t x = (uint8_t)~(raw >> 8);
-    uint8_t y = (uint8_t)~(raw >> 24);
-    dst[0] = (uint8_t)((x << 4) | (x >> 4));
-    dst[1] = (uint8_t)((y & 0xf0u) | (x >> 4));
-    dst[2] = y;
+    /* 0x846d48/4c hold unsigned 16-bit LE axis pairs (0x7ff0..0x7fff at rest -> 0x800). */
+    uint16_t x = (uint16_t)(0xfffu - ((raw >> 4) & 0xfffu));
+    uint16_t y = (uint16_t)(0xfffu - ((raw >> 20) & 0xfffu));
+    dst[0] = (uint8_t)(x & 0xffu);
+    dst[1] = (uint8_t)(((y & 0x0fu) << 4) | ((x >> 8) & 0x0fu));
+    dst[2] = (uint8_t)((y >> 4) & 0xffu);
 }
 
 int s2_send_input_report(void) {
