@@ -2894,7 +2894,7 @@ function setupDisconnectListener() {
   });
   navigator.hid.addEventListener("disconnect", async (ev) => {
     if (state.pad && ev.device === state.pad.device) {
-      await state.pad.close();
+      const pad = state.pad;
       state.pad = null;
       state.deviceInfo = null;
       renderDeviceInfo();
@@ -2902,31 +2902,34 @@ function setupDisconnectListener() {
       $("read-btn").disabled = true;
       log("Bootloader disconnected");
       setStatus("Bootloader disconnected", "ok", null);
+      await pad.close();
     }
     if (state.donglePad && ev.device === state.donglePad.device) {
-      await state.donglePad.close();
+      const dpad = state.donglePad;
       state.donglePad = null;
       state.dongleInfo = null;
       renderDongleInfo();
       log("Dongle bootloader disconnected");
       setStatus("Dongle disconnected", "ok", null);
+      await dpad.close();
     }
     if (state.motionDev && ev.device === state.motionDev) {
       await detachMotion();
       log("Motion sensor disconnected");
     }
     if (state.tunePad && ev.device === state.tunePad.device) {
+      const tpad = state.tunePad;
       if (state.tuneSendTimer) {
         clearTimeout(state.tuneSendTimer);
         state.tuneSendTimer = null;
       }
       state.tunePendingPct = null;
-      await state.tunePad.close();
       state.tunePad = null;
       state.tuneInfo = null;
       updateTuneUi();
       log("Live Tuning controller disconnected");
       setStatus("Controller disconnected", "ok", null);
+      await tpad.close();
     }
   });
 }
