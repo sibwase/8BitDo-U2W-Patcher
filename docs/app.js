@@ -147,6 +147,7 @@ const state = {
   motionOwned: false,
   motionOnReport: null,
   motionAttaching: false,
+  motionAutoProbing: false,
   motionGen: 0,
   motionLast: null,
   motionGamepad: null,
@@ -403,9 +404,9 @@ function syncDongleButtons() {
     const isStock = info.mode === "stock";
     const targetMatches = state.dongleRf ? info.mode === "125hz+rf" : info.mode === "125hz";
     const rfBlocked = state.dongleRf && !info.targetRf;
-    patchBtn.textContent = targetMatches ? "Patch Anyway" : "Patch";
-    patchBtn.disabled = !ready || rfBlocked;
-    patchBtn.className = (!ready || rfBlocked) ? "btn secondary" : targetMatches ? "btn primary" : "btn warn";
+    patchBtn.textContent = targetMatches ? "Up to Date" : "Patch";
+    patchBtn.disabled = !ready || rfBlocked || targetMatches;
+    patchBtn.className = (!ready || rfBlocked || targetMatches) ? "btn secondary" : "btn warn";
     restoreBtn.disabled = !ready || isStock;
     restoreBtn.className = !ready || isStock ? "btn secondary" : "btn danger";
   }
@@ -902,12 +903,8 @@ function preselectFromInstalled(cfg) {
   updateRingAndReview();
 }
 
-function updateBaseAutoNote() {
-  syncReviewState();
-}
-
 function updateReviewSummary() {
-  updateBaseAutoNote();
+  syncReviewState();
   const hr = parseHomeRingOption(state.homeRing);
   const xboxLabels = {
     series: "Series X|S (045e:0b13)",
@@ -999,11 +996,6 @@ function updateReviewSummary() {
     li.textContent = item.text;
     ul.appendChild(li);
   }
-}
-
-function syncDockPadding() {
-  const main = document.querySelector("main.container");
-  if (main) main.style.paddingBottom = "";
 }
 
 function applyBackupBtn(hasBackup) {
@@ -1338,7 +1330,7 @@ async function refreshBackupsUi() {
     const stock = rows.find((r) => r.sha === STOCK_IMAGE_SHA256);
     if (stock) state.activeBackup = stock;
   }
-  updateBackupStatus(rows.length);
+  updateBackupStatus();
 
   const list = $("backups-list");
   list.innerHTML = "";
@@ -1367,7 +1359,7 @@ async function refreshBackupsUi() {
     use.textContent = "Use";
     use.onclick = () => {
       state.activeBackup = row;
-      updateBackupStatus(rows.length);
+      updateBackupStatus();
       updateReviewSummary();
       $("backups-dialog").close();
     };
@@ -1454,7 +1446,11 @@ function parseGamepadVidPid(gpId) {
 }
 
 function isMotionCapableHid(dev) {
-  return Boolean(dev && ((dev.vendorId === VID && dev.productId !== BOOT_PID) || dev.vendorId === NINTENDO_VID));
+  return Boolean(
+    dev &&
+    ((dev.vendorId === VID && dev.productId !== BOOT_PID && dev.productId !== DONGLE_APP_PID) ||
+      dev.vendorId === NINTENDO_VID)
+  );
 }
 
 function pickMotionDeviceForGamepad(gp, pads, devs) {
@@ -1987,6 +1983,7 @@ function startGamepadPolling() {
     ? detectControllerMode("", {
       vendorId: state.motionDev?.vendorId,
       productId: state.motionDev?.productId,
+      tuneInfo: state.tuneInfo,
     })
     : detectControllerMode(gp.id, { tuneInfo: state.tuneInfo });
   if (state.gpMode !== modeName) {
@@ -2144,14 +2141,32 @@ function setSignedBar(id, value, scale) {
   el.style.width = `${half}%`;
 }
 
+function formatAccelG(raw, lsbPerG) {
+  const g = raw / (lsbPerG || 4096);
+  return Math.abs(g) < 0.005 ? "0.00g" : `${g > 0 ? "+" : ""}${g.toFixed(2)}g`;
+}
+
+function formatGyroDps(raw, lsbPerDps) {
+  const dps = raw / (lsbPerDps || 16.384);
+  return Math.abs(dps) < 0.05 ? "0.0°/s" : `${dps > 0 ? "+" : ""}${dps.toFixed(1)}°/s`;
+}
+
 function updateMotionUi(sample) {
   if (!sample) return;
+  const accelLsb = sample.accelLsb || 4096;
+  const gyroLsb = sample.gyroLsb || 16.384;
   $("m-ax").textContent = String(sample.ax);
   $("m-ay").textContent = String(sample.ay);
   $("m-az").textContent = String(sample.az);
   $("m-gx").textContent = String(sample.gx);
   $("m-gy").textContent = String(sample.gy);
   $("m-gz").textContent = String(sample.gz);
+  $("m-ax-u").textContent = formatAccelG(sample.ax, accelLsb);
+  $("m-ay-u").textContent = formatAccelG(sample.ay, accelLsb);
+  $("m-az-u").textContent = formatAccelG(sample.az, accelLsb);
+  $("m-gx-u").textContent = formatGyroDps(sample.gx, gyroLsb);
+  $("m-gy-u").textContent = formatGyroDps(sample.gy, gyroLsb);
+  $("m-gz-u").textContent = formatGyroDps(sample.gz, gyroLsb);
   setSignedBar("m-ax-bar", sample.ax, sample.scaleA);
   setSignedBar("m-ay-bar", sample.ay, sample.scaleA);
   setSignedBar("m-az-bar", sample.az, sample.scaleA);
@@ -2251,8 +2266,10 @@ async function sendSwitch1EnableImu(dev) {
 function clearMotionUi() {
   for (const ax of ["ax", "ay", "az", "gx", "gy", "gz"]) {
     const val = $(`m-${ax}`);
+    const unit = $(`m-${ax}-u`);
     const bar = $(`m-${ax}-bar`);
     if (val) val.textContent = "0";
+    if (unit) unit.textContent = ax.startsWith("a") ? "0.00g" : "0.0°/s";
     if (bar) { bar.style.left = "50%"; bar.style.width = "0%"; }
   }
   const meta = $("motion-meta");
@@ -2264,6 +2281,7 @@ function clearMotionUi() {
 }
 
 async function attachMotionDevice(dev, owned) {
+  if (state.tunePad && state.tunePad.device === dev) owned = false;
   await detachMotion();
   const gen = ++state.motionGen;
   state.motionAttaching = true;
@@ -2277,7 +2295,7 @@ async function attachMotionDevice(dev, owned) {
     throw err;
   }
   if (gen !== state.motionGen) {
-    if (owned) {
+    if (owned && dev !== state.motionDev) {
       try {
         if (dev.opened) await dev.close();
       } catch {
@@ -2341,9 +2359,25 @@ async function attachMotionDevice(dev, owned) {
 }
 
 async function tryAutoAttachMotion() {
-  if (!("hid" in navigator) || state.motionDev || state.motionAttaching || state.pad) return;
+  if (
+    !("hid" in navigator) ||
+    state.activeTab !== "diagnostics" ||
+    state.motionDev ||
+    state.motionAttaching ||
+    state.motionAutoProbing ||
+    state.pad ||
+    state.donglePad
+  ) return;
+  state.motionAutoProbing = true;
   try {
     const devs = await navigator.hid.getDevices();
+    if (
+      state.activeTab !== "diagnostics" ||
+      state.motionDev ||
+      state.motionAttaching ||
+      state.pad ||
+      state.donglePad
+    ) return;
     const pads = getConnectedGamepads();
     const active = getActiveGamepad();
     if (state.tunePad) {
@@ -2360,6 +2394,8 @@ async function tryAutoAttachMotion() {
     }
   } catch (err) {
     log(`Motion auto-attach skipped: ${err.message}`);
+  } finally {
+    state.motionAutoProbing = false;
   }
 }
 
@@ -2512,24 +2548,6 @@ function setupOptions() {
   document.querySelectorAll("#tune-rumble-presets button").forEach((btn) => {
     btn.onclick = () => setRumblePreview(Number(btn.dataset.rumble));
   });
-
-  $("base-file-input").onchange = async (ev) => {
-    const input = ev.target;
-    const file = input.files?.[0];
-    input.value = "";
-    if (!file) return;
-    await runJob(async () => {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const img = await loadStockImage(bytes);
-      const sha = await sha256Hex(img);
-      const rec = { id: `import-${Date.now()}`, name: file.name, sha, bytes: img, createdAt: new Date().toISOString() };
-      await saveBackup(rec);
-      state.activeBackup = rec;
-      await refreshBackupsUi();
-      updateReviewSummary();
-      setStatus(`Imported verified stock v1.10 image: ${file.name}`, "ok", null);
-    });
-  };
 }
 
 function setupDialogsAndButtons() {
@@ -2627,12 +2645,30 @@ function setupDialogsAndButtons() {
   $("connect-btn").onclick = () => runJob(async () => {
     const devs = await navigator.hid.requestDevice({ filters: [{ vendorId: VID, productId: BOOT_PID }] });
     if (!devs || devs.length === 0) return;
+    const dev = devs[0];
+    if (state.donglePad && state.donglePad.device === dev) {
+      await state.donglePad.close();
+      state.donglePad = null;
+      state.dongleInfo = null;
+      renderDongleInfo();
+    }
     if (state.pad) await state.pad.close();
-    state.pad = new BootPadWebHID(devs[0]);
-    await state.pad.open();
-    $("read-btn").disabled = false;
-    log("Connected WebHID bootloader 2dc8:3208");
-    await readDeviceState();
+    state.deviceInfo = null;
+    state.pad = new BootPadWebHID(dev);
+    try {
+      await state.pad.open();
+      $("read-btn").disabled = false;
+      log("Connected WebHID bootloader 2dc8:3208");
+      await readDeviceState();
+    } catch (err) {
+      await state.pad.close();
+      state.pad = null;
+      state.deviceInfo = null;
+      $("read-btn").disabled = true;
+      renderDeviceInfo();
+      updateReviewSummary();
+      throw err;
+    }
   });
   $("read-btn").onclick = () => runJob(() => readDeviceState());
   $("backup-btn").onclick = () => runJob(async () => {
@@ -2688,6 +2724,14 @@ function setupDialogsAndButtons() {
       setStatus("Dongle rebooted to 2dc8:3208 — click Connect Dongle again", "ok", null);
       return;
     }
+    if (state.pad && state.pad.device === dev) {
+      await state.pad.close();
+      state.pad = null;
+      state.deviceInfo = null;
+      $("read-btn").disabled = true;
+      renderDeviceInfo();
+      updateReviewSummary();
+    }
     if (state.donglePad) await state.donglePad.close();
     state.dongleInfo = null;
     state.donglePad = new BootPadWebHID(dev, {
@@ -2740,17 +2784,19 @@ function setupDialogsAndButtons() {
       }
       await state.tunePad.close();
     }
+    if (state.motionDev === dev) state.motionOwned = false;
     state.tunePad = new TunePadWebHID(dev);
-    await state.tunePad.open();
-    log(`Connected WebHID controller 0x${dev.vendorId.toString(16)}:0x${dev.productId.toString(16)}`);
-    setStatus("Querying controller live tuning info", "busy", null);
     try {
+      await state.tunePad.open();
+      log(`Connected WebHID controller 0x${dev.vendorId.toString(16)}:0x${dev.productId.toString(16)}`);
+      setStatus("Querying controller live tuning info", "busy", null);
       const info = await state.tunePad.getInfo();
       applyTuneInfo(info);
       log(`U2T v${info.protoVer}: variant=${info.variant} wired=${info.wiredMode} activeHr=0x${info.activeHrCfg.toString(16)} savedHr=0x${info.savedHrCfg.toString(16)}`);
       setStatus("Live Tuning connected", "ok", null);
       if (!state.motionDev) await attachMotionDevice(dev, false);
     } catch (err) {
+      if (state.motionDev === dev) await detachMotion();
       await state.tunePad.close();
       state.tunePad = null;
       state.tuneInfo = null;
@@ -2840,15 +2886,10 @@ function setupDisconnectListener() {
   navigator.hid.addEventListener("connect", (ev) => {
     const d = ev.device;
     if (state.activeTab !== "diagnostics" || state.motionDev || state.motionAttaching || state.pad || state.donglePad) return;
-    if (!((d.vendorId === VID && d.productId !== BOOT_PID) || d.vendorId === NINTENDO_VID)) return;
+    if (!isMotionCapableHid(d)) return;
     // Wait briefly so macOS finishes binding the HID driver before WebHID opens it.
-    setTimeout(async () => {
-      if (state.activeTab !== "diagnostics" || state.motionDev || state.motionAttaching || state.pad || state.donglePad) return;
-      try {
-        await attachMotionDevice(d, true);
-      } catch (err) {
-        log(`Motion auto-attach on connect skipped: ${err.message}`);
-      }
+    setTimeout(() => {
+      tryAutoAttachMotion();
     }, 800);
   });
   navigator.hid.addEventListener("disconnect", async (ev) => {
@@ -2962,8 +3003,6 @@ async function init() {
   await refreshBackupsUi().catch((e) => log(`IndexedDB unavailable: ${e.message}`));
   state.backupsReady = true;
   updateReviewSummary();
-  syncDockPadding();
-  window.addEventListener("resize", syncDockPadding);
 }
 
 init();

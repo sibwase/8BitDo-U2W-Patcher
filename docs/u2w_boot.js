@@ -56,6 +56,7 @@ export const PATCH_SECTIONS = [
   [".hook_rf_imu_poll", 0x0e58c, 4],
   [".hook_rf_scan", 0x05794, 4],
   [".hook_peer_uart_init", 0x0d8ee, 4],
+  [".hook_peer_uart_wd", 0x067e0, 4],
   [".hook_peer_uart_send", 0x10530, 4],
   [".hook_peer_uart_rx", 0x05992, 4],
   [".hook_scan_square", 0x0569e, 4],
@@ -1251,14 +1252,16 @@ export async function jumpDongleToBootloader(device, { timeoutMs = 1500 } = {}) 
     }
   };
   device.addEventListener("inputreport", onReport);
+  let timer = null;
   try {
     const pidPromise = new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+      timer = setTimeout(() => {
         waiter = null;
         reject(new Error("Timed out waiting for 2.4G dongle CMD_IDENTIFY reply. Turn off the controller so the dongle is idle."));
       }, timeoutMs);
       waiter = (pid) => {
         clearTimeout(timer);
+        timer = null;
         resolve(pid);
       };
     });
@@ -1271,6 +1274,7 @@ export async function jumpDongleToBootloader(device, { timeoutMs = 1500 } = {}) 
     await device.sendReport(DONGLE_APP_REPORT_OUT, buildDongleJumpBootPacket());
     return pid;
   } finally {
+    if (timer !== null) clearTimeout(timer);
     device.removeEventListener("inputreport", onReport);
   }
 }
@@ -1458,23 +1462,29 @@ export class TunePadWebHID {
 
 export function detectControllerMode(idString, { vendorId = null, productId = null, tuneInfo = null } = {}) {
   const s = String(idString || "").toLowerCase();
-  const vm = s.match(/vendor[:\s-]*([0-9a-f]{4})/);
-  const pm = s.match(/product[:\s-]*([0-9a-f]{4})/);
-  const vid = vendorId ?? (vm ? parseInt(vm[1], 16) : null);
-  const pid = productId ?? (pm ? parseInt(pm[1], 16) : null);
+  const vm = s.match(/vendor[:\s-]*([0-9a-f]{1,4})\b/);
+  const pm = s.match(/product[:\s-]*([0-9a-f]{1,4})\b/);
+  const fp = s.match(/^([0-9a-f]{1,4})-([0-9a-f]{1,4})-/);
+  const vid = vendorId ?? (vm ? parseInt(vm[1], 16) : (fp ? parseInt(fp[1], 16) : null));
+  const pid = productId ?? (pm ? parseInt(pm[1], 16) : (fp ? parseInt(fp[2], 16) : null));
 
   if ((vid === 0x057e && pid === 0x2069) || s.includes("switch 2") || s.includes("pro controller 2")) {
-    return "Nintendo Switch 2";
+    return "Switch 2 Pro";
   }
   if ((vid === 0x057e && pid === 0x2009) || s.includes("pro controller") || s.includes("nintendo switch")) {
-    return "Nintendo Switch";
+    return "Switch 1 Pro";
   }
-  if ((vid === 0x045e && (pid === 0x0b22 || pid === 0x0b05)) || s.includes("elite")) {
+  if (vid === 0x045e && pid === 0x0b05) {
+    return "Xbox Elite 2 Legacy";
+  }
+  if ((vid === 0x045e && pid === 0x0b22) || s.includes("elite")) {
     return "Xbox Elite Series 2";
   }
-  if ((vid === 0x045e && (pid === 0x0b13 || pid === 0x028e || pid === 0x02ea || pid === 0x0b12)) ||
-      s.includes("xbox") || s.includes("xinput")) {
+  if (vid === 0x045e && (pid === 0x0b13 || pid === 0x028e || pid === 0x02ea || pid === 0x0b12)) {
     return "Xbox Series X|S";
+  }
+  if (s.includes("xbox") || s.includes("xinput")) {
+    return "Xbox Controller";
   }
   if (vid === 0x2dc8 && pid === 0x3208) {
     return "Bootloader";
@@ -1499,7 +1509,12 @@ function readI16LE(bytes, off) {
  * - Nintendo Switch 2 Pro Report 0x09 (>=44 B): 0x21/0x25/0x29 accel (s16 LE)
  */
 export function parseMotionReport(reportId, data) {
-  const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+  let bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+  if (reportId === 0 && bytes.length > 0 &&
+      (bytes[0] === 0x01 || bytes[0] === 0x30 || bytes[0] === 0x05 || bytes[0] === 0x09)) {
+    reportId = bytes[0];
+    bytes = bytes.subarray(1);
+  }
   if (reportId === 0x01 && bytes.length >= 26) {
     return {
       source: "8BitDo Stock (0x01)",
@@ -1518,7 +1533,9 @@ export function parseMotionReport(reportId, data) {
       },
       raw: bytes.subarray(14, 26),
       scaleA: 8192,
-      scaleG: 16384,
+      scaleG: 8192,
+      accelLsb: 4096,
+      gyroLsb: 16.384,
     };
   }
   if (reportId === 0x30 && bytes.length >= 24) {
@@ -1533,7 +1550,9 @@ export function parseMotionReport(reportId, data) {
       battery: null,
       raw: bytes.subarray(12, 24),
       scaleA: 8192,
-      scaleG: 16384,
+      scaleG: 8192,
+      accelLsb: 4096,
+      gyroLsb: 16.384,
     };
   }
   if (reportId === 0x05 && bytes.length >= 0x3c) {
@@ -1549,6 +1568,8 @@ export function parseMotionReport(reportId, data) {
       raw: bytes.subarray(0x30, 0x3c),
       scaleA: 8192,
       scaleG: 16384,
+      accelLsb: 4096,
+      gyroLsb: 32.768,
     };
   }
   if (reportId === 0x09 && bytes.length >= 0x2b) {
@@ -1564,6 +1585,8 @@ export function parseMotionReport(reportId, data) {
       raw: bytes.subarray(0x21, 0x2b),
       scaleA: 8192,
       scaleG: 16384,
+      accelLsb: 4096,
+      gyroLsb: 32.768,
     };
   }
   return null;

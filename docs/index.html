@@ -79,7 +79,6 @@
               <button id="backup-full-btn" class="btn secondary subtle job" type="button">Full 512 KiB Dump</button>
               <button id="backups-open-btn" class="btn secondary subtle" type="button">Your Backups</button>
             </div>
-            <input type="file" id="base-file-input" accept=".bin,.dat" hidden>
           </div>
 
           <div class="br-col br-col-right">
@@ -165,7 +164,7 @@
               <small class="muted">Override live in Tuning
                 <span class="info-tip" tabindex="0" aria-label="About PWM and Stock GPIO">
                   <span class="info-trigger qmark">?</span>
-                  <span class="info-popover" role="tooltip"><b>PWM</b> enables dimmable Home Ring brightness. <b>Stock GPIO</b> omits PWM hooks (keeps factory on/off behavior and disables live dimming in Tuning)</span>
+                  <span class="info-popover" role="tooltip"><b>PWM</b> enables dimmable Home Ring brightness; <b>Stock GPIO</b> omits PWM hooks (keeps factory on/off behavior and disables live dimming in Tuning)</span>
                 </span>
               </small>
             </div>
@@ -226,7 +225,7 @@
               <span>Combined RF packets (400 Hz IMU, faster 2.4G sticks)
                 <span class="info-tip" tabindex="0" aria-label="About Combined RF packets">
                   <span class="info-trigger qmark">?</span>
-                  <span class="info-popover" role="tooltip">Appends the latest IMU sample to each 2.4G stick packet (19 → 31 B). Safe with stock or older controller firmware (auto-fallback via ACK byte 5). Full speed (~860–910 stick / ~400 IMU updates/s) activates with updated controller firmware. Sector <code>0x5000</code> stays untouched so stock restore remains safe</span>
+                  <span class="info-popover" role="tooltip">Appends the latest IMU sample to each 2.4G stick packet (19 → 31 B). Safe with stock or older controller firmware (auto-fallback via ACK byte 5). Full speed (~858–910 stick / ~398 IMU updates/s) activates with updated controller firmware. Sector <code>0x5000</code> stays untouched so stock restore remains safe</span>
                 </span>
               </span>
             </label>
@@ -330,7 +329,7 @@
           </div>
         </section>
 
-        <p class="muted sm span-2 planned-note">Planned: stick/trigger dead zones, Home hold power-off time, stock XInput/2.4G rumble scaling, U2BT WebHID tabs</p>
+        <p class="muted sm span-2 planned-note">Planned: stick/trigger dead zones, Home hold power-off time, stock XInput/2.4G rumble scaling</p>
       </div>
     </div>
 
@@ -396,21 +395,21 @@
           </div>
           <div class="motion-grid" id="motion-grid">
             <div class="motion-col">
-              <h3>Accelerometer</h3>
-              <div class="m-row"><span>AX</span><div class="m-bar"><i id="m-ax-bar"></i></div><span class="mono sm" id="m-ax">0</span></div>
-              <div class="m-row"><span>AY</span><div class="m-bar"><i id="m-ay-bar"></i></div><span class="mono sm" id="m-ay">0</span></div>
-              <div class="m-row"><span>AZ</span><div class="m-bar"><i id="m-az-bar"></i></div><span class="mono sm" id="m-az">0</span></div>
+              <h3>Accelerometer (±2g)</h3>
+              <div class="m-row"><div class="m-head"><span>AX</span><span class="m-nums mono sm"><span class="m-val" id="m-ax">0</span><span class="m-unit" id="m-ax-u">0.00g</span></span></div><div class="m-bar"><i id="m-ax-bar"></i></div></div>
+              <div class="m-row"><div class="m-head"><span>AY</span><span class="m-nums mono sm"><span class="m-val" id="m-ay">0</span><span class="m-unit" id="m-ay-u">0.00g</span></span></div><div class="m-bar"><i id="m-ay-bar"></i></div></div>
+              <div class="m-row"><div class="m-head"><span>AZ</span><span class="m-nums mono sm"><span class="m-val" id="m-az">0</span><span class="m-unit" id="m-az-u">0.00g</span></span></div><div class="m-bar"><i id="m-az-bar"></i></div></div>
             </div>
             <div class="motion-col">
-              <h3>Gyroscope</h3>
-              <div class="m-row"><span>GX</span><div class="m-bar"><i id="m-gx-bar"></i></div><span class="mono sm" id="m-gx">0</span></div>
-              <div class="m-row"><span>GY</span><div class="m-bar"><i id="m-gy-bar"></i></div><span class="mono sm" id="m-gy">0</span></div>
-              <div class="m-row"><span>GZ</span><div class="m-bar"><i id="m-gz-bar"></i></div><span class="mono sm" id="m-gz">0</span></div>
+              <h3>Gyroscope (±500°/s)</h3>
+              <div class="m-row"><div class="m-head"><span>GX</span><span class="m-nums mono sm"><span class="m-val" id="m-gx">0</span><span class="m-unit" id="m-gx-u">0.0°/s</span></span></div><div class="m-bar"><i id="m-gx-bar"></i></div></div>
+              <div class="m-row"><div class="m-head"><span>GY</span><span class="m-nums mono sm"><span class="m-val" id="m-gy">0</span><span class="m-unit" id="m-gy-u">0.0°/s</span></span></div><div class="m-bar"><i id="m-gy-bar"></i></div></div>
+              <div class="m-row"><div class="m-head"><span>GZ</span><span class="m-nums mono sm"><span class="m-val" id="m-gz">0</span><span class="m-unit" id="m-gz-u">0.0°/s</span></span></div><div class="m-bar"><i id="m-gz-bar"></i></div></div>
             </div>
           </div>
           <div class="motion-raw">
             <div class="motion-meta-row">
-              <span class="muted sm" id="motion-meta">No sensor packets received yet.</span>
+              <span class="muted sm" id="motion-meta">No sensor packets received yet</span>
               <span class="mono sm motion-rate" id="motion-rate" hidden></span>
             </div>
             <code id="motion-hex">—</code>
@@ -527,7 +526,7 @@
             <li><b>Rumble strength</b> — scales Switch 1/2, Xbox, and D-Input rumble in 2% steps (<code>0–100%</code>). <b>Test Pulse</b> runs a 1-second check. Save stores it in persistent controller memory.</li>
             <li><b>Status chips</b> — shows active wired mode, BT slot mode, cable battery percentage, compiled Xbox profile, and whether RAM differs from saved flash.</li>
           </ul>
-          <p><b>Planned:</b> stick/trigger dead zones, Home hold power-off time, stock XInput/2.4 GHz rumble scaling, and U2BT controller/dongle WebHID tabs.</p>
+          <p><b>Planned:</b> stick/trigger dead zones, Home hold power-off time, and stock XInput/2.4 GHz rumble scaling.</p>
         </section>
 
         <section data-hsec="diagnostics" hidden>
@@ -536,7 +535,7 @@
             <li><b>Controller Test</b> — live animated view of Gamepad API input plus rumble tests (~1 s). For <b>2.4G Nintendo</b> (<code>057e:2009</code>, <code>0x30</code> input and <code>0x10</code> rumble) and wired <b>D-Input</b> (<code>2dc8:6012</code>, <code>0x01</code> input), falls back to direct WebHID automatically. Supports <b>#1 / #2</b> switching and saves checked controls per controller.</li>
             <li><b>Paddles (PR, PL, L4, R4)</b> — read directly via WebHID in 8BitDo Stock / D-Input modes. Xbox Elite paddles depend on Steam, SDL, or OS drivers.</li>
             <li><b>Stick Circularity Test</b> — rotate each stick along its outer rim to measure radial error against an ideal circle. Progress is tracked independently per controller.</li>
-            <li><b>Motion (IMU)</b> — reads raw gyro &amp; accelerometer via WebHID from Stock/D-Input (<code>0x01</code>), Switch 1 (<code>0x30</code>, auto-enabled), and Switch 2 (<code>0x05</code>/<code>0x09</code>), and shows the live WebHID polling rate (<code>Hz</code> / <code>ms</code>). Xbox modes do not send IMU data.</li>
+            <li><b>Motion (IMU)</b> — reads raw gyro &amp; accelerometer via WebHID from Stock/D-Input (<code>0x01</code>), Switch 1 (<code>0x30</code>, auto-enabled), and Switch 2 (<code>0x05</code>, or accel-only <code>0x09</code>), and shows the live WebHID polling rate (<code>Hz</code> / <code>ms</code>). Xbox modes do not send IMU data.</li>
             <li><b>Firmware Details &amp; Problem Report</b> — displays hashes, metadata state, and detected build. Problem Reports omit your MAC address, pairing keys, and backup bytes.</li>
           </ul>
         </section>
@@ -559,7 +558,6 @@
           <ul>
             <li><code>python3 tools/flash.py --variant switch1 --xbox elite-legacy --home-ring 100 --execute</code></li>
             <li><code>python3 tools/u2w_dongle_flash.py --execute</code> — U2W 2.4 GHz dongle (<code>0x6013</code>, v1.06) 125 Hz Switch Pro patch (also available on the Firmware tab).</li>
-            <li><code>python3 tools/u2bt_ctrl_flash.py</code> and <code>python3 tools/u2bt_flash.py</code> — U2BT controller and 2.4 GHz dongle CLI tools.</li>
           </ul>
           <p>Unofficial open-source project under the MIT License. Not affiliated with 8BitDo. No proprietary firmware is hosted or distributed by this site.</p>
           <ul>

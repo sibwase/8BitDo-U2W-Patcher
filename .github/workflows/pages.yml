@@ -118,10 +118,13 @@ jobs:
           const tparsed = parseTuneReply(U2T_REPORT_IN, treply, U2T_CMD_GET_INFO);
           if (!tparsed || tparsed.variant !== 2 || tparsed.xboxProfile !== 3 || decodeHomeRingCfg(tparsed.activeHrCfg).pct !== 15 || tparsed.batteryPct !== 84 || tparsed.activeRumblePct !== 60) throw new Error("u2t reply");
           if (decodeHomeRingCfg(0).mode !== "default") throw new Error("u2t default");
-          if (detectControllerMode("Pro Controller (STANDARD GAMEPAD Vendor: 057e Product: 2009)") !== "Nintendo Switch") throw new Error("mode sw1");
-          if (detectControllerMode("Pro Controller 2 (Vendor: 057e Product: 2069)") !== "Nintendo Switch 2") throw new Error("mode sw2");
+          if (detectControllerMode("Pro Controller (STANDARD GAMEPAD Vendor: 057e Product: 2009)") !== "Switch 1 Pro") throw new Error("mode sw1");
+          if (detectControllerMode("Pro Controller 2 (Vendor: 057e Product: 2069)") !== "Switch 2 Pro") throw new Error("mode sw2");
+          if (detectControllerMode("Xbox Wireless Controller (Vendor: 045e Product: 0b05)") !== "Xbox Elite 2 Legacy") throw new Error("mode elite legacy");
+          if (detectControllerMode("045e-0b05-Xbox Wireless Controller (K)") !== "Xbox Elite 2 Legacy") throw new Error("mode elite legacy prefix");
           if (detectControllerMode("Xbox Wireless Controller (Vendor: 045e Product: 0b22)") !== "Xbox Elite Series 2") throw new Error("mode elite");
           if (detectControllerMode("Xbox Wireless Controller (Vendor: 045e Product: 0b13)") !== "Xbox Series X|S") throw new Error("mode series");
+          if (detectControllerMode("Xbox Wireless Controller (S) (STANDARD GAMEPAD)") !== "Xbox Controller") throw new Error("mode xbox unknown pid");
           if (!detectControllerMode("8BitDo Ultimate 2 (Vendor: 2dc8 Product: 6012)").startsWith("8BitDo Stock")) throw new Error("mode stock");
           const stockRpt = new Uint8Array(33); stockRpt[7] = 0x24; stockRpt[9] = 0x03; stockRpt[14] = 0x34; stockRpt[15] = 0x12; stockRpt[20] = 0xf0; stockRpt[21] = 0xff;
           const mStock = parseMotionReport(0x01, stockRpt);

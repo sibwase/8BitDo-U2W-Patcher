@@ -46,17 +46,6 @@ export async function listBackups() {
   });
 }
 
-export async function getBackup(id) {
-  const db = await openDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE, "readonly");
-    const req = tx.objectStore(STORE).get(id);
-    req.onsuccess = () => { db.close(); resolve(req.result || null); };
-    req.onerror = () => { db.close(); reject(req.error); };
-    tx.onabort = () => { db.close(); reject(tx.error); };
-  });
-}
-
 export async function deleteBackup(id) {
   const db = await openDb();
   return new Promise((resolve, reject) => {
