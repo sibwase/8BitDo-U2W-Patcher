@@ -120,19 +120,33 @@ PEER_EXT_CODE void s2_peer_uart_watchdog_hook(void) {
 #define USB_ACTIVE_REG (*(const volatile uint8_t *)0x00846524u)
 
 /* Return 0 when BLE is in a mode that never reads IMU samples (Xbox series/elite or Switch 1 0x3F). */
+PEER_EXT_CODE int s2_peer_imu_needed_eval(int non_ble, int usb_active, uint8_t usb_mode,
+                                          uint8_t stock_bt, uint8_t map_len, uint8_t imu_enabled) {
+    if (non_ble) return 1;                                  /* 2.4G / USB: keep 400 Hz / gated 133 Hz */
+    if (usb_active) {
+        if (usb_mode == USB_MODE_DINPUT) return 1;          /* Wired D-Input with rear switch on BT */
+        if (usb_mode == USB_MODE_SWITCH) return imu_enabled != 0u; /* Wired Switch 1 with rear switch on BT */
+    }
+    if (stock_bt >= S2_BT_ELITE_LATCH) {
+        return map_len == 113u;                             /* elite-legacy (0b05) carries raw IMU bytes 22..33 */
+    }
+    if (stock_bt == 0u) {
+        return imu_enabled != 0u;                           /* Switch 1 BLE: poll only while subcmd 0x40 enabled IMU */
+    }
+    return 1;                                               /* Stock 8BitDo BLE: Steam Input uses gyro */
+}
+
 PEER_EXT_CODE static int peer_imu_needed(void) {
 #ifdef HOST_TEST
     return peer_host_imu_needed;
 #else
-    if (stock_is_non_ble()) return 1;                       /* 2.4G / USB: keep 400 Hz / gated 133 Hz */
-    if (USB_ACTIVE_REG && USB_MODE_REG == USB_MODE_DINPUT) return 1; /* Wired D-Input with rear switch on BT */
-    if (S2_STOCK_BT >= S2_BT_ELITE_LATCH) {
-        return *(const volatile uint8_t *)0x0001b92cu == 113u; /* elite-legacy (0b05) carries raw IMU bytes 22..33 */
-    }
-    if (S2_STOCK_BT == 0u) {
-        return S2_STATE->imu_enabled != 0u;                 /* Switch 1 BLE: poll only while subcmd 0x40 enabled IMU */
-    }
-    return 1;                                               /* Stock 8BitDo BLE: Steam Input uses gyro */
+    return s2_peer_imu_needed_eval(
+        stock_is_non_ble() != 0u,
+        USB_ACTIVE_REG != 0u,
+        USB_MODE_REG,
+        S2_STOCK_BT,
+        *(const volatile uint8_t *)0x0001b92cu,
+        S2_STATE->imu_enabled);
 #endif
 }
 

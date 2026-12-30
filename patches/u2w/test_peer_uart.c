@@ -17,6 +17,9 @@
 #include <string.h>
 #include "s2_state.h"
 
+int s2_peer_imu_needed_eval(int non_ble, int usb_active, uint8_t usb_mode,
+                            uint8_t stock_bt, uint8_t map_len, uint8_t imu_enabled);
+
 peer_uart_state_t peer_uart_ram;
 _Alignas(4) uint8_t peer_host_tx[600];
 uint8_t peer_host_frames;
@@ -337,6 +340,22 @@ int main(void) {
     prev_sent = peer_uart_ram.sent;
     s2_peer_uart_send_hook(imu_msg, sizeof(imu_msg));
     assert(peer_host_irq == 1u && peer_host_tx[5] == 0x04u && peer_uart_ram.sent == prev_sent);
+
+    /* Regression: truth table for s2_peer_imu_needed_eval across 2.4G, BT, wired D-Input, and wired Switch 1. */
+    assert(s2_peer_imu_needed_eval(1, 0, 0u, 5u, 198u, 0u) == 1); /* 2.4G always polls */
+    assert(s2_peer_imu_needed_eval(0, 1, 1u, 0u, 113u, 0u) == 1); /* BT switch + wired D-Input + Switch 1 slot */
+    assert(s2_peer_imu_needed_eval(0, 1, 1u, 5u, 198u, 0u) == 1); /* BT switch + wired D-Input + Xbox series slot */
+    assert(s2_peer_imu_needed_eval(0, 1, 1u, 6u, 219u, 0u) == 1); /* BT switch + wired D-Input + Xbox elite slot */
+    assert(s2_peer_imu_needed_eval(0, 1, 2u, 5u, 198u, 1u) == 1); /* BT switch + wired Switch 1 IMU on + Xbox slot */
+    assert(s2_peer_imu_needed_eval(0, 1, 2u, 5u, 198u, 0u) == 0); /* BT switch + wired Switch 1 IMU off */
+    assert(s2_peer_imu_needed_eval(0, 1, 0u, 0u, 113u, 1u) == 1); /* USB charging/XInput + BT Switch 1 IMU on */
+    assert(s2_peer_imu_needed_eval(0, 1, 0u, 1u, 113u, 0u) == 1); /* USB charging/XInput + BT Stock 8BitDo */
+    assert(s2_peer_imu_needed_eval(0, 0, 0u, 0u, 113u, 1u) == 1); /* BT Switch 1 0x30 IMU on */
+    assert(s2_peer_imu_needed_eval(0, 0, 0u, 0u, 113u, 0u) == 0); /* BT Switch 1 0x30 IMU off / 0x3F */
+    assert(s2_peer_imu_needed_eval(0, 0, 0u, 1u, 113u, 0u) == 1); /* BT Stock 8BitDo */
+    assert(s2_peer_imu_needed_eval(0, 0, 0u, 5u, 198u, 1u) == 0); /* BT Xbox series (no IMU field) */
+    assert(s2_peer_imu_needed_eval(0, 0, 0u, 5u, 219u, 1u) == 0); /* BT Xbox elite (no IMU field) */
+    assert(s2_peer_imu_needed_eval(0, 0, 0u, 5u, 113u, 0u) == 1); /* BT Xbox elite-legacy (raw IMU bytes 22..33) */
     printf("PASS: peer UART retry, TX_BUF guard, IMU gating, and watchdog fallback\n");
     return 0;
 }
