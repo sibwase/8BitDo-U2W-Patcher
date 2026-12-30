@@ -168,6 +168,23 @@ def main() -> None:
             assert not err and "WARNING" in out
             assert pad.read_range(df.APP_START, df.IMAGE_SIZE) == patched
 
+            # Without a good recovery copy on the dongle, a local stock image is not enough
+            backup = Path("backups/u2w-dongle-v1.06-stock.bin")
+            assert backup.read_bytes() == stock
+            Path("base.bin").write_bytes(stock)
+            for bad_copy in (b"", other):
+                pad = FakePad(make_flash(stock, bad_copy, metadata()))
+                for argv in ((), ("--stock", "base.bin"), ("--restore",)):
+                    err, _ = run(*argv, "--execute")
+                    assert "0x13000" in err and pad.writes == 0
+                backup.unlink()
+                err, _ = run("--execute", "--force")
+                assert "0x13000" in err and pad.writes == 0 and not backup.exists()
+                err, out = run("--stock", "base.bin", "--execute", "--force")
+                assert not err and "WARNING" in out
+                assert pad.read_range(df.APP_START, df.IMAGE_SIZE) == patched
+                backup.write_bytes(stock)
+
             # Combined-packet patch: hooks + tail are written, recognized later, and fully removed again
             doc = {
                 "format": df.RF_PATCH_FORMAT,

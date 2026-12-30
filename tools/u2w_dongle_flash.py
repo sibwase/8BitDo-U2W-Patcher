@@ -498,11 +498,21 @@ def main(argv: list[str] | None = None) -> int:
         ub.validate_update_metadata(
             pad.read_range(METADATA_START, ub.METADATA_LEN), METADATA_START
         )
-        if stock is None:
-            print("Reading stock v1.06 from staging slot (0x13000)...")
-            stock = pad.read_range(STAGING_START, IMAGE_SIZE)
-            if sha256(stock) != STOCK_IMAGE_SHA256:
-                raise RuntimeError("staging slot 0x13000 does not match stock v1.06")
+        # The bootloader recovers from an interrupted flash with this copy, so check it on every
+        # run, also when the stock image comes from a file.
+        print("Checking the recovery copy of stock v1.06 on the dongle (0x13000)...")
+        staging = pad.read_range(STAGING_START, IMAGE_SIZE)
+        if sha256(staging) != STOCK_IMAGE_SHA256:
+            msg = "the dongle's staging slot (0x13000) does not hold stock v1.06"
+            if stock is None or not args.force:
+                raise RuntimeError(
+                    f"{msg}, so it could not recover from an interrupted flash; nothing written.\n"
+                    "  - Update the dongle to v1.06 with 8BitDo's updater first, or only if it no longer "
+                    "works anyway, rerun with --stock <stock v1.06 file> --force."
+                )
+            print(f"WARNING: {msg}; continuing because of --force. Do NOT unplug while flashing.")
+        elif stock is None:
+            stock = staging
             backup_path = Path("backups/u2w-dongle-v1.06-stock.bin")
             backup_path.parent.mkdir(parents=True, exist_ok=True)
             backup_path.write_bytes(stock)
