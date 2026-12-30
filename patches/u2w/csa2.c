@@ -43,6 +43,16 @@ uint8_t s2_resolve_phy_update(uint8_t cur_phy, uint8_t central_to_pad, uint8_t p
     return next_rx;
 }
 
+#ifdef SW1_MODE
+/* Matches Telink sub_155f4 (0x1560c..0x1561e): derive safe maxTxOctets from blt_txfifo slot size. */
+uint16_t s2_tx_dle_max_octets(uint32_t tx_slot_size) {
+    if (tx_slot_size <= 40u) return S2_DLE_MIN_OCTETS;
+    uint32_t octets = tx_slot_size - S2_DLE_TX_OVERHEAD;
+    if (octets < S2_DLE_MIN_OCTETS) return S2_DLE_MIN_OCTETS;
+    return octets > S2_DLE_MAX_OCTETS ? S2_DLE_MAX_OCTETS : (uint16_t)octets;
+}
+#endif
+
 static inline uint16_t csa2_perm(uint16_t v) {
     v = (uint16_t)(((v & 0xAAAAu) >> 1) | ((v & 0x5555u) << 1));
     v = (uint16_t)(((v & 0xCCCCu) >> 2) | ((v & 0x3333u) << 2));
@@ -383,10 +393,40 @@ void s2_bt_mac_init_hook(uint8_t mac[6], uint8_t len) {
                 : (boot.mode == S2_SLOT_MODE_STOCK ? (uint8_t)(1u + boot.slot) : 0u);
 }
 
+#ifdef SW1_MODE
+/* Repartition stock blt_txfifo (0x008448f0) in-place from 16x40 B to 8x80 B on the exact
+ * same 640 B buffer @ 0x00844670 (0 extra RAM, 16-byte aligned). All TX push/pop sites read
+ * size (+0, u32) and num (+4, u16) dynamically, enabling single-packet TX DLE up to 68 B
+ * (Switch 1 0x30 = 55 B, Elite Legacy = 45 B, Stock = 40 B). RX stays 27 B. */
+static void s2_tx_dle_init(void) {
+    uint16_t max_tx = s2_tx_dle_max_octets(S2_TX_FIFO_SLOT_SIZE);
+    REG32(0x008448f0u) = S2_TX_FIFO_SLOT_SIZE; /* blt_txfifo.size = 80 */
+    REG16(0x008448f4u) = S2_TX_FIFO_SLOT_NUM;  /* blt_txfifo.num  = 8  */
+    REG8(0x008448f6u)  = 0u;                   /* blt_txfifo.wptr = 0  */
+    REG8(0x008448f7u)  = 0u;                   /* blt_txfifo.rptr = 0  */
+
+    /* Telink LL Data Length struct (0x008449f0 == 0x008449d4 + 0x1c).
+     * Setting connInitialMaxTxOctets > 27 triggers stock 0x168ee/0x174aa to send
+     * LL_LENGTH_REQ(0x14), 0x1710e handles peer REQ/RSP, and 0x16f36 falls back to
+     * 27/27 on LL_UNKNOWN_RSP from legacy BT 4.0/4.1 centrals. */
+    REG16(0x008449f0u) = S2_DLE_MIN_OCTETS;    /* connEffectiveMaxRxOctets = 27 */
+    REG16(0x008449f2u) = S2_DLE_MIN_OCTETS;    /* connEffectiveMaxTxOctets = 27 */
+    REG16(0x008449f4u) = S2_DLE_MIN_OCTETS;    /* connMaxRxOctets          = 27 */
+    REG16(0x008449f6u) = max_tx;               /* connMaxTxOctets          = 68 */
+    REG16(0x008449fcu) = S2_DLE_MIN_OCTETS;    /* supportedMaxRxOctets     = 27 */
+    REG16(0x008449feu) = max_tx;               /* supportedMaxTxOctets     = 68 */
+    REG8(0x00844a00u)  = (uint8_t)max_tx;      /* connInitialMaxTxOctets   = 68 */
+    REG8(0x00844a01u)  = 0u;                   /* ll_length_state          = 0  */
+    REG8(0x00844a02u)  = 0u;                   /* ll_len_upd_flag          = 0  */
+    REG8(0x00844a03u)  = 0u;                   /* ll_len_upd_flag2         = 0  */
+}
+#endif
+
 __attribute__((section(".cave.init")))
 void ble_init_hook(void) {
     stock_ll_init_slave();
 #ifdef SW1_MODE
+    s2_tx_dle_init();
     s2_rf_combo_init();     /* 2.4G loop runs briefly when the mode switch is flipped, before reboot */
 #endif
     if (S2_STOCK_BT) {

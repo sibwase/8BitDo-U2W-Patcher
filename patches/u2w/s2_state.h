@@ -366,6 +366,12 @@ uint8_t s2_resolve_phy_update(uint8_t cur_phy, uint8_t central_to_pad, uint8_t p
 int s2_rf_stick_may_queue(uint32_t head, uint32_t tail, const volatile uint8_t *ring);
 #endif
 #if defined(HOST_TEST) || defined(SW1_MODE)
+#define S2_TX_FIFO_SLOT_SIZE 80u  /* 8 * 80 B = 640 B == stock 16 * 40 B @ 0x00844670 */
+#define S2_TX_FIFO_SLOT_NUM  8u
+#define S2_DLE_MIN_OCTETS    27u
+#define S2_DLE_MAX_OCTETS    251u
+#define S2_DLE_TX_OVERHEAD   12u  /* matches stock sub_155f4 (4 DMA + 2 LL + 4 MIC + 2 pad) */
+uint16_t s2_tx_dle_max_octets(uint32_t tx_slot_size);
 #define S2_RF_COMBO_RAM 24
 /* 2.4G combined stick + IMU packets (rf_combo.c); S2_RF_COMBO_RAM bytes reserved in link.ld. */
 typedef struct {

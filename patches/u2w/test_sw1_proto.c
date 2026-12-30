@@ -685,5 +685,25 @@ int main(void) {
         printf("PASS: Switch 1 BLE TX-FIFO pacing verified!\n");
     }
 
+    /* 13. Asymmetric BLE TX DLE sizing (8x80 B == 640 B stock blt_txfifo @ 0x00844670) */
+    {
+        assert(S2_TX_FIFO_SLOT_NUM * S2_TX_FIFO_SLOT_SIZE == 16u * 40u);
+        assert((S2_TX_FIFO_SLOT_NUM & (S2_TX_FIFO_SLOT_NUM - 1u)) == 0u);
+        assert((S2_TX_FIFO_SLOT_SIZE % 16u) == 0u);
+        assert(s2_tx_dle_max_octets(0u) == 27u);
+        assert(s2_tx_dle_max_octets(40u) == 27u);
+        assert(s2_tx_dle_max_octets(50u) == 38u);
+        assert(s2_tx_dle_max_octets(S2_TX_FIFO_SLOT_SIZE) == 68u);
+        /* Verify all switch1-bundle BLE notify reports (+4 B L2CAP +3 B ATT) fit in 1 PDU. */
+        uint16_t max_tx = s2_tx_dle_max_octets(S2_TX_FIFO_SLOT_SIZE);
+        assert(SW1_BODY_LEN + 7u <= max_tx);   /* Switch 1 0x30: 55 B */
+        assert(38u + 7u <= max_tx);            /* Xbox Elite 2 Legacy: 45 B */
+        assert(33u + 7u <= max_tx);            /* Stock 8BitDo BLE: 40 B */
+        assert(max_tx + 10u <= S2_TX_FIFO_SLOT_SIZE); /* +4 DMA +2 LL +4 MIC = 78 <= 80 */
+        assert(s2_tx_dle_max_octets(264u) == 251u);
+        assert(s2_tx_dle_max_octets(300u) == 251u);
+        printf("PASS: Asymmetric BLE TX DLE sizing (8x80 B -> TX=68 B, RX=27 B) verified!\n");
+    }
+
     return 0;
 }
