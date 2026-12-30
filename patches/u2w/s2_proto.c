@@ -1186,8 +1186,8 @@ static inline __attribute__((always_inline)) void s2_put_u32(uint8_t *dst, uint3
 S2_EXT_CODE static int s2_send_common_report(uint8_t rep[63], uint8_t pct) {
     s2_state_t *s = S2_STATE;
     uint8_t pro[9];
-    for (unsigned i = 0; i < 9u; i++) pro[i] = rep[2u + i];
-    for (unsigned i = 0; i < 63u; i++) rep[i] = 0u;
+    record_copy(pro, &rep[2], 9u);
+    record_zero(rep, 63u);
 
     /* clock_ms * 16000 is (mod 2^32) the tick its current ms began, so d is the ticks
      * since then while reports come at least once per tick wrap (268 s). */
@@ -1205,7 +1205,7 @@ S2_EXT_CODE static int s2_send_common_report(uint8_t rep[63], uint8_t pct) {
         if ((pro[i >> 3] >> (i & 7u)) & 1u) btn |= 1u << kCommonBtn[i];
     }
     s2_put_u32(&rep[4], btn);
-    for (unsigned i = 0; i < 6u; i++) rep[0x0au + i] = pro[3u + i];
+    record_copy(&rep[0x0au], &pro[3], 6u);
 
     uint16_t mv = (uint16_t)(3300u + 9u * pct); /* only a percentage is known: 3.3..4.2 V */
     rep[0x1f] = (uint8_t)mv;
@@ -1394,7 +1394,7 @@ S2_EXT_CODE void s2_usb_poll(void) {
 /* EP0 vendor request c0 02 (16 B): firmware/type info + controller BD_ADDR (as in 15/01). */
 S2_EXT_CODE void s2_usb_info_c002(uint8_t out[16]) {
     static const uint8_t kHead[10] = { 0x01, 0x01, 0x05, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x00, 0x00 };
-    for (unsigned i = 0; i < 10u; i++) out[i] = kHead[i];
+    record_copy(out, kHead, 10u);
     s2_get_local_bdaddr(&out[10]);
 }
 
