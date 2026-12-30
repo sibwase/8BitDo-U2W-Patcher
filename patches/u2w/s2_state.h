@@ -44,7 +44,7 @@ typedef struct {
     uint8_t last_simple[11];  /* Previous 0x3F report body for change detection */
     uint8_t usb_stream;       /* Wired USB: 1 = stream 0x30 reports (after 0x80 0x04) */
     uint8_t usb_pend81;       /* Wired USB: 0x80 command whose 0x81 reply is awaiting EP4 */
-    uint16_t usb_last_tick;   /* Wired USB: (REG_SYSTEM_TICK >> 10) of the last 0x30 report */
+    uint16_t usb_last_tick;   /* Wired USB: (REG_SYSTEM_TICK >> 10) when the host collected the last report */
     sw1_pending_rsp_t pending_q[SW1_PENDING_Q_CAP]; /* Back-to-back subcommand reply FIFO */
 } s2_state_t;
 
@@ -149,7 +149,7 @@ extern uint8_t g_sw1_test_usb;
 typedef struct {
     uint8_t  stream;     /* 1 after command 03/0D: send Report 0x09 on EP4 every 4 ms */
     uint8_t  rem_len;    /* bulk IN remainder bytes (0x80 = zero-length packet pending) */
-    uint16_t last_tick;  /* (REG_SYSTEM_TICK >> 10) of the last input report */
+    uint16_t last_tick;  /* (REG_SYSTEM_TICK >> 10) when the host collected the last input report */
     uint8_t  rem[16];    /* bulk IN remainder (80 B flash-read reply = 64 + 16), or c0 02 data */
 } s2_usb_state_t;
 #ifdef HOST_TEST
@@ -174,7 +174,15 @@ extern s2_wm_t g_s2_wm_test_state;
 #else
 #define S2_WM ((s2_wm_t *)0x00847f58u)
 #endif
-#define S2_USB_REPORT_TICKS 62u  /* 4 ms in (tick >> 10) units at 16 MHz */
+/* Wired Switch reports: host polls every 4 ms (switch2) or 8 ms (switch1). Time the next
+ * report from when the host collected the last one so main-loop jitter never accumulates. */
+#define S2_USB_REPORT_TICKS 39u  /* 2.5 ms in (tick >> 10) units at 16 MHz */
+#ifdef HOST_TEST
+extern uint8_t g_test_ep4_busy;
+#define USB_EP4_BUSY() (g_test_ep4_busy != 0u)
+#else
+#define USB_EP4_BUSY() ((*(const volatile uint8_t *)0x00800124u & 1u) != 0u)  /* not collected yet */
+#endif
 #define S2_USB_DESC_CFG_LEN 80u
 #define S2_USB_DESC_REPORT_LEN 97u
 extern const uint8_t s2_usb_dev_desc[18];

@@ -49,6 +49,7 @@ extern rf_combo_state_t rf_combo_ram;     /* link.ld: reserved above the stack *
 #define RF_SCAN_NO_FRAME   24000u   /* 1.5 ms: buttons, when no stick frame arrives */
 
 #define RF_STICK_FRAMES (*(volatile uint8_t *)RF_MEM(0x008463fcu)) /* stick frames from the peer MCU */
+#define RF_USB_ACTIVE  (*(volatile uint8_t *)RF_MEM(0x00846524u))
 #define RF_TX_HDR      RF_MEM(0x00846fd8u)              /* u32 DMA length, u8 RF length, payload */
 #define RF_TX_TOTAL    (*(volatile uint32_t *)RF_MEM(0x00846168u))
 #define RF_CHAN_IDX    (*(volatile uint8_t  *)RF_MEM(0x00846178u))
@@ -173,7 +174,7 @@ __attribute__((section(".text.rf_scan")))
 uint32_t s2_rf_scan_interval(uint32_t elapsed) {
     rf_combo_state_t *s = &rf_combo_ram;
     uint8_t frames = RF_STICK_FRAMES;
-    uint32_t limit = !s->cap ? RF_SCAN_STOCK : frames != s->scanned ? RF_SCAN_NEW_FRAME : RF_SCAN_NO_FRAME;
+    uint32_t limit = !s->cap && !RF_USB_ACTIVE ? RF_SCAN_STOCK : frames != s->scanned ? RF_SCAN_NEW_FRAME : RF_SCAN_NO_FRAME;
     if (elapsed > limit) s->scanned = frames;
     return limit;
 }

@@ -17,6 +17,7 @@
 
 s2_state_t g_s2_test_state;
 uint8_t g_sw1_test_usb;
+uint8_t g_test_ep4_busy;
 
 static uint8_t  last_usb_id;
 static uint8_t  last_usb_buf[64];
@@ -609,7 +610,7 @@ int main(void) {
         assert(g_s2_test_state.q_count == 0u);
     }
     {
-        /* Paced 0x30: at most one report per 8 ms (125 ticks of 1024 sys-ticks) */
+        /* Timed 0x30: 6 ms (94 ticks of 1024 sys-ticks) after the host collected the last report */
         mock_imu[0] = 0x1234; mock_imu[5] = -2;
         mock_tick = 5000u << 10;
         int before = usb_calls;
@@ -618,25 +619,37 @@ int main(void) {
         assert(last_usb_buf[12] == 0x34u && last_usb_buf[13] == 0x12u);
         assert(last_usb_buf[12 + 24 + 10] == 0xfeu && last_usb_buf[12 + 24 + 11] == 0xffu);
         for (unsigned i = SW1_BODY_LEN; i < SW1_USB_BODY_LEN; i++) assert(last_usb_buf[i] == 0u);
-        mock_tick += 124u << 10;
+        mock_tick += 93u << 10;
         sw1_usb_poll();
         assert(usb_calls == before + 1);
         mock_tick += 1u << 10;
         sw1_usb_poll();
         assert(usb_calls == before + 2 && last_usb_id == 0x30u);
-        /* Busy EP4 does not consume the slot: retried on the next poll */
+        /* While EP4 is busy, the timer stays reset so the next report waits 6 ms after collection */
+        mock_tick += 200u << 10;
+        g_test_ep4_busy = 1u;
+        sw1_usb_poll();
+        assert(usb_calls == before + 2);
+        g_test_ep4_busy = 0u;
+        mock_tick += 93u << 10;
+        sw1_usb_poll();
+        assert(usb_calls == before + 2);
+        mock_tick += 1u << 10;
+        sw1_usb_poll();
+        assert(usb_calls == before + 3);
+        /* Busy EP4 from send itself does not consume the slot: retried on the next poll */
         mock_tick += 200u << 10;
         usb_busy_count = 1;
         sw1_usb_poll();
-        assert(usb_calls == before + 2);
-        sw1_usb_poll();
         assert(usb_calls == before + 3);
+        sw1_usb_poll();
+        assert(usb_calls == before + 4);
         /* 0x80 0x05 stops streaming */
         const uint8_t stop[2] = { 0x80u, 0x05u };
         sw1_usb_out(stop, 2u);
         mock_tick += 200u << 10;
         sw1_usb_poll();
-        assert(usb_calls == before + 3 && g_s2_test_state.usb_stream == 0u);
+        assert(usb_calls == before + 4 && g_s2_test_state.usb_stream == 0u);
     }
     {
         /* Output 0x10 rumble over USB drives the ERM motors; no GATT traffic at all */

@@ -133,6 +133,7 @@ uint32_t host_get_system_tick(void) { return mock_sys_tick; }
 /* Wired Pro Controller 2 transport mocks */
 s2_usb_state_t g_s2_usb_test_state;
 uint8_t g_sw1_test_usb;
+uint8_t g_test_ep4_busy;
 static uint8_t last_bulk[128];
 static int last_bulk_len, bulk_calls, bulk_busy;
 int host_usb_bulk_send(const uint8_t *p, uint8_t len) {
@@ -1015,7 +1016,7 @@ int main(void) {
         assert(bulk_calls == before + 1 && memcmp(last_bulk, r0701, 9) == 0 &&
                g_s2_test_state.pending_rsp_valid == 0u);
 
-        /* Report 0x09 on EP4, 63 B, paced to 4 ms, with the 30-byte compact motion block */
+        /* Report 0x09 on EP4, 63 B, 2.5 ms after the last was sent or collected, with the 30-byte compact motion block */
         g_s2_usb_test_state.stream = 1u;
         g_s2_test_state.enabled_features = 0xffu;
         g_s2_test_state.scratch.imu.valid = 0u;
@@ -1039,13 +1040,25 @@ int main(void) {
         mock_sys_tick += 1u << 10;
         s2_usb_poll();
         assert(usb_calls == 2 && last_usb[0x0e] == 0x1eu);
-        {   /* 4 ms of +Z yaw: z/w ratio grows, x/y stay 0; u4 delta ~ 3..4 (960 Hz clock) */
+        {   /* 2.5 ms of +Z yaw: z/w ratio grows, x/y stay 0; u4 delta ~ 2..3 (960 Hz clock) */
             uint32_t dt4 = last_usb[0x10] >> 4;
             int32_t rz = (int32_t)test_get_bits(last_usb, 161u + 62u, 25u) - (1 << 24);
-            assert(dt4 >= 3u && dt4 <= 4u);
+            assert(dt4 >= 2u && dt4 <= 3u);
             assert(test_get_bits(last_usb, 161u, 25u) == (1u << 24));
-            assert(rz > 52000 && rz < 64000); /* tan(0.5 * 100 deg/s * 3.97 ms) * 2^24 ~ 58.1k */
+            assert(rz > 32000 && rz < 42000); /* tan(0.5 * 100 deg/s * 2.50 ms) * 2^24 ~ 36.6k */
         }
+        /* While EP4 is busy, timer resets so next report waits 2.5 ms after collection */
+        mock_sys_tick += 200u << 10;
+        g_test_ep4_busy = 1u;
+        s2_usb_poll();
+        assert(usb_calls == 2);
+        g_test_ep4_busy = 0u;
+        mock_sys_tick += (S2_USB_REPORT_TICKS - 1u) << 10;
+        s2_usb_poll();
+        assert(usb_calls == 2);
+        mock_sys_tick += 1u << 10;
+        s2_usb_poll();
+        assert(usb_calls == 3);
 
         /* Wired 15/01 pairing is answered even with an existing bond and no Pair window */
         g_s2_test_state.have_ltk = S2_BOND_VALID;

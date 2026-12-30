@@ -167,6 +167,13 @@ _hook_bond_count:
 _hook_adv_enable:
     tjl     s2_adv_enable_hook
 
+    /* Stock saves its address record (flash 0x7c000) when a host connects in pairing mode.
+     * .hook_pair_mac_inc already disabled that bump, so the erase only stalls the radio ~60-75 ms. */
+    .section .hook_conn_pair_save, "ax"
+    .global _hook_conn_pair_save
+_hook_conn_pair_save:
+    tjl     stock_noop
+
     .section .hook_conn_mtu, "ax"
     .global _hook_conn_mtu
 _hook_conn_mtu:

@@ -64,6 +64,8 @@ SECTIONS
     }
 
     /* Connect callback hooks (0xd448) */
+    . = 0x0000d482;
+    .hook_conn_pair_save : { *(.hook_conn_pair_save) }
     . = 0x0000d48a;
     .hook_conn_mtu : { *(.hook_conn_mtu) }
     . = 0x0000d496;
@@ -163,6 +165,10 @@ SECTIONS
     /* Validated LL PHY control dispatch, after optional RX decryption. */
     . = 0x00016d0c;
     .hook_phy_update : { *(.hook_phy_update) }
+
+    /* Preferred connection parameters (0x2a04) in the stock ATT table: 7.5 ms, latency 59, timeout 2 s,
+     * matching the request at 0xd496 so BlueZ does not stall at 45 ms on fresh pairings. */
+    .ble_conn_params 0x0001b558 : { SHORT(6) SHORT(6) SHORT(59) SHORT(200) }
 
     .elite_name_ptr 0x0001b61c : { LONG(elite_name_ram) }
     .elite_pnp_ptr 0x0001b724 : { LONG(elite_pnp_ram) }

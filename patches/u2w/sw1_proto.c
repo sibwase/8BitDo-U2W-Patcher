@@ -645,7 +645,7 @@ void sw1_on_ble_disconnect(void) {
  *   0x01 / 0x10 rumble (+ subcommand) exactly as over Bluetooth -> 0x21 replies
  * ========================================================================= */
 
-#define SW1_USB_REPORT_TICKS 125u /* 8 ms in (REG_SYSTEM_TICK >> 10) units (15625 Hz) */
+#define SW1_USB_REPORT_TICKS 94u /* 6 ms in (REG_SYSTEM_TICK >> 10) units (15625 Hz), see s2_state.h */
 
 /* Called when the Hold-Y latch selects wired Switch mode, before enumeration. */
 void sw1_usb_begin(void) {
@@ -718,6 +718,11 @@ void sw1_usb_poll(void) {
     if (!SW1_USB_ACTIVE()) {
         return;
     }
+    uint16_t now = (uint16_t)(CALL_SYSTEM_TICK() >> 10);
+    if (USB_EP4_BUSY()) {
+        s->usb_last_tick = now;
+        return;
+    }
     if (s->usb_pend81 != 0u) {
         if (!sw1_usb_send81(s->usb_pend81)) {
             return;
@@ -730,7 +735,6 @@ void sw1_usb_poll(void) {
             return;
         }
     }
-    uint16_t now = (uint16_t)(CALL_SYSTEM_TICK() >> 10);
     if ((uint16_t)(now - s->usb_last_tick) >= SW1_USB_REPORT_TICKS &&
         s->usb_stream && sw1_send_input_report() == 0) {
         s->usb_last_tick = now;

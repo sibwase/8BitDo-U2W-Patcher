@@ -241,9 +241,10 @@ static void test_poll(void) {
 }
 
 /* Stick frames every ~1.07 ms with IMU delays, uneven main loop passes: how many frames get scanned? */
-static uint32_t scan_rate(int cap) {
+static uint32_t scan_rate(int cap, int usb) {
     reset(1);
     rf_combo_ram.cap = (uint8_t)cap;
+    *MEM(0x846524u) = (uint8_t)usb;
     uint32_t last = 0, next = 1070, base = 1070, got = 0, frames = 0;
     uint8_t taken = 0;
     for (uint32_t us = 0; us < 10000000u; us += rand() % 3 ? 100u : 550u) {
@@ -252,7 +253,7 @@ static uint32_t scan_rate(int cap) {
             next = base + (rand() % 5 < 2 ? (uint32_t)rand() % 600u : 0u);
         }
         uint32_t limit = s2_rf_scan_interval((us - last) * 16u);
-        assert(cap || limit == 16000u);
+        assert(cap || usb || limit == 16000u);
         if ((us - last) * 16u <= limit) continue;
         assert(us - last <= 2100u);
         last = us;
@@ -263,9 +264,11 @@ static uint32_t scan_rate(int cap) {
 }
 
 static void test_scan(void) {
-    uint32_t a = scan_rate(0), b = scan_rate(1);
-    printf("scanned stick frames: stock timer %u.%u%%, on arrival %u.%u%%\n", a / 10, a % 10, b / 10, b % 10);
+    uint32_t a = scan_rate(0, 0), b = scan_rate(1, 0), c = scan_rate(0, 1);
+    printf("scanned stick frames: stock timer %u.%u%%, on arrival %u.%u%%, cable %u.%u%%\n",
+           a / 10, a % 10, b / 10, b % 10, c / 10, c % 10);
     assert(b > 970u && b > a + 50u);
+    assert(c > 970u && c > a + 50u);
 }
 
 #ifdef S2_RF_DIAG

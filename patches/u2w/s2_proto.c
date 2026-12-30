@@ -1368,7 +1368,7 @@ S2_EXT_CODE void s2_usb_begin(void) {
     s->flags &= (uint8_t)~(S2_FLAG_BOND_ATTEMPTED | S2_FLAG_PENDING_VIB | S2_FLAG_RUMBLE_ACTIVE);
 }
 
-/* Called from the USB poll hook while latched: retry replies, pace Report 0x09 to 4 ms. */
+/* Called from the USB poll hook while latched: retry replies, time Report 0x09 to the host. */
 S2_EXT_CODE void s2_usb_poll(void) {
     s2_usb_state_t *u = S2_USB;
     if (!S2_USB_ON()) return;
@@ -1381,6 +1381,10 @@ S2_EXT_CODE void s2_usb_poll(void) {
     }
 #endif
     uint16_t now = (uint16_t)(CALL_GET_TICK() >> 10);
+    if (USB_EP4_BUSY()) {
+        u->last_tick = now;
+        return;
+    }
     if (u->stream && (uint16_t)(now - u->last_tick) >= S2_USB_REPORT_TICKS &&
         s2_send_input_report() == 0) {
         u->last_tick = now;
