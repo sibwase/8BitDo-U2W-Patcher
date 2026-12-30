@@ -10,7 +10,7 @@ Unofficial open-source Telink firmware patch for the **8BitDo Ultimate 2 Wireles
 > - Power off the controller before connecting so the dongle is in idle `2dc8:6013` mode.
 > - Only changed sectors in `[0x5000, 0xf000)` are written. The bootloader (`0x0000..0x4fff`), stock staging backup (`0x12000..0x1ce00`), and pairing records (`0x1e000..0x1ffff`) are never modified.
 > - The chunk containing the Telink checksum (`0xed74`) is written last, so an interrupted flash never leaves a valid checksum without its tail code.
-> - The flasher refuses to write while an official update is staged or when the installed app is not v1.06 (`--force` overrides only the version check).
+> - The flasher refuses to write while an official update is staged, verifies the v1.06 recovery copy at `0x13000` before flashing, and rejects non-v1.06 apps (`--force` overrides only the app version check).
 
 ## What It Changes
 
