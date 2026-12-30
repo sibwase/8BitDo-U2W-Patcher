@@ -116,12 +116,16 @@ PEER_EXT_CODE void s2_peer_uart_watchdog_hook(void) {
     if (!s->hold) s->resets = 1u;
 }
 
+#define USB_MODE_REG   (*(const volatile uint8_t *)0x0084651bu)
+#define USB_ACTIVE_REG (*(const volatile uint8_t *)0x00846524u)
+
 /* Return 0 when BLE is in a mode that never reads IMU samples (Xbox series/elite or Switch 1 0x3F). */
 PEER_EXT_CODE static int peer_imu_needed(void) {
 #ifdef HOST_TEST
     return peer_host_imu_needed;
 #else
     if (stock_is_non_ble()) return 1;                       /* 2.4G / USB: keep 400 Hz / gated 133 Hz */
+    if (USB_ACTIVE_REG && USB_MODE_REG == USB_MODE_DINPUT) return 1; /* Wired D-Input with rear switch on BT */
     if (S2_STOCK_BT >= S2_BT_ELITE_LATCH) {
         return *(const volatile uint8_t *)0x0001b92cu == 113u; /* elite-legacy (0b05) carries raw IMU bytes 22..33 */
     }
