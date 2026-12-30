@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// UI controller for the 8BitDo Ultimate 2 Patcher WebHID flasher, live tuning, and diagnostics.
+// UI controller for the 8BitDo U2W Patcher WebHID flasher, live tuning, and diagnostics.
 
 import {
   APP_START,
@@ -2617,7 +2617,7 @@ function setupDialogsAndButtons() {
   };
   $("report-open-btn").onclick = () => {
     const lines = [
-      "8BitDo Ultimate 2 Patcher Web Flasher",
+      "8BitDo U2W Patcher Web Flasher",
       `UserAgent: ${navigator.userAgent}`,
       `WebHID supported: ${"hid" in navigator}`,
       `Detected mode: ${state.gpMode || "none"}`,

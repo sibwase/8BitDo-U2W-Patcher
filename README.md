@@ -1,4 +1,4 @@
-# 8BitDo Ultimate 2 Patcher
+# 8BitDo U2W Patcher
 
 Unofficial open-source firmware patcher, live USB tuning, and browser diagnostics for **8BitDo Ultimate 2 Wireless**.
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// IndexedDB backup storage for 8BitDo Ultimate 2 Patcher WebHID tool.
+// IndexedDB backup storage for 8BitDo U2W Patcher WebHID tool.
 
 const DB_NAME = "u2w-patcher-backups";
 const DB_VERSION = 1;
