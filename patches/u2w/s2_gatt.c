@@ -2,9 +2,9 @@
  * Nintendo Switch 2 Pro Controller GATT attribute table & advertising data
  * for Telink TLSR8258 (U2W v1.10).
  *
- * Exact handle layout (0x0001..0x0038) matching an updated Pro Controller 2
+ * Exact handle layout (0x0001..0x003b) matching an updated Pro Controller 2
  * (FW 2.0.0+ with headset audio characteristics, GAP at 0x0033..0x0037,
- * GATT at 0x0038).
+ * GATT at 0x0038..0x003b).
  */
 
 #include <stdint.h>

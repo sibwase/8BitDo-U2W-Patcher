@@ -76,6 +76,9 @@ scan_square_stub:
     .section .hook_peer_uart_init, "ax"
     tjl     s2_peer_uart_init_hook
 
+    .section .hook_peer_uart_wd, "ax"
+    tjl     s2_peer_uart_watchdog_hook
+
     .section .hook_peer_uart_send, "ax"
     tjl     s2_peer_uart_send_hook
 

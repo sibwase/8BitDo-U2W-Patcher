@@ -28,6 +28,7 @@ from u2w_boot import (  # noqa: E402
 RELOCATED_SECTIONS = {
     ".hook_rf_ring_head": 0x02EE,
     ".hook_peer_uart_rx": 0x0992,
+    ".hook_peer_uart_wd": 0x17E0,
     ".hook_rf_stick_send": 0x0372,
     ".hook_rf_ack": 0x0CAE,
     ".hook_scan_square": 0x069E,
@@ -48,6 +49,7 @@ STOCK_HOOK_BYTES = {
     ".hook_rf_imu_poll": "0b 09 8c 02",  # r1 = [0xe5bc]; cmp r4, r1 at 0xe58c
     ".hook_rf_scan": "fa a3 9b f1",  # r3 = 250 << 6 at RAM 0x0794
     ".hook_peer_uart_init": "02 90 f9 99",  # tjl 0xfce4 at 0xd8ee
+    ".hook_peer_uart_wd": "0e 90 80 9a",  # tjl 0xfce4 at RAM 0x17e0 (flash 0x67e0)
     ".hook_peer_uart_rx": "80 a3 5b f0",  # r3 = 128 << 1 at RAM 0x0992
     ".hook_peer_uart_send": "ff 97 2c 9c",  # tjl 0xfd8c at 0x10530
     ".wired_dinput_rate": "04",  # bInterval of `07 05 84 03 40 00 04` at 0x1be37
@@ -247,8 +249,8 @@ def main() -> int:
     }
     sw1_rf_secs = {
         ".hook_rf_ring_head", ".hook_rf_stick_send", ".hook_rf_ack", ".hook_rf_imu_tx",
-        ".hook_rf_imu_poll", ".hook_rf_scan", ".hook_peer_uart_init", ".hook_peer_uart_send",
-        ".hook_peer_uart_rx", ".wired_dinput_rate",
+        ".hook_rf_imu_poll", ".hook_rf_scan", ".hook_peer_uart_init", ".hook_peer_uart_wd",
+        ".hook_peer_uart_send", ".hook_peer_uart_rx", ".wired_dinput_rate",
     }
     sections = (
         [s for s in PATCH_SECTIONS if s[0] not in wired_dinput_secs | wired_switch_secs | wired_pro2_secs | sw1_rf_secs]
@@ -296,12 +298,13 @@ def main() -> int:
     elf = build / "patch.elf"
     ld_cmd = [ld, "-N", "-T", str(PATCHES / "link.ld"), "--no-check-sections"]
     # Wired RAM below the Elite block: switch2 S2_USB (32 B, +128 B trace) incl. the 8 B
-    # wired-mode state at its tail; switch1 only needs that 8 B state.
+    # wired-mode state at its tail; switch1 reserves 12 B for S2_WM + rumble/U2T state (0x847f54..5f).
     usb_reserve = 0 if args.bond_diagnostics else (
         (160 if args.usb_trace else 32) if args.variant == "switch2" else 12)
     ld_cmd += ["--defsym", f"wired_usb_ram_reserve={usb_reserve}"]
     ld_cmd += ["--defsym", f"rf_combo_ram_reserve={24 if args.variant == 'switch1' else 0}"]
     ld_cmd += ["--defsym", f"peer_uart_ram_reserve={8 if args.variant == 'switch1' else 0}"]
+    ld_cmd += ["--defsym", f"imu_poll_ticks={120000 if args.variant == 'switch1' else 48000}"]
     # Series HID map RAM buffer (198 B, rounded) below the wired state; the stack starts below it.
     ld_cmd += ["--defsym", f"elite_hidmap_reserve={220 if args.xbox_modern else 200 if args.xbox_series else 0}"]
     for name, addr in STOCK_SYMS.items():

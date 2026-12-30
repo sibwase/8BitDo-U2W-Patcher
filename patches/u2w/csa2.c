@@ -607,9 +607,6 @@ void s2_ble_app_loop_hook(void) {
     }
 #else
     if (S2_STOCK_BT) {
-#ifdef SW1_MODE
-        REG_PHY_SWITCH_CB = (uint32_t)&s2_pace_cb;
-#endif
         return;
     }
     uint8_t connected = (REG_LL_STATE & 2u) || REG_APP_CONNECTED;
@@ -707,7 +704,7 @@ static void s2_wired_set_mode(uint8_t mode) {
 /* Wired mode choice, once per USB attach (issue #8):
  *   Hold B = D-Input, Hold Y = Switch (Switch 1 Pro / Pro Controller 2), Hold X = XInput;
  *   a held choice is saved (record byte 41) and used for later plain plug-ins.
- * With XInput saved, probe like the U2BT: XInput for 1 s, then re-enumerate as Switch for
+ * With XInput saved, probe XInput for 1 s, then re-enumerate as Switch for
  * 3 s, until the host talks back (any EP5 OUT / Pro 2 vendor request), up to 10 switches. */
 static void s2_usb_check_vbus(void) {
     s2_wm_t *w = S2_WM;
@@ -822,8 +819,9 @@ int s2_usb_vbus_hook(int update) {
 }
 
 /* Stock IMU poller 0xe528 (RAM task 0x408) asks the peer MCU for IMU data (UART cmd 0x17,
- * reply stored at 0x846d04 by callback 0xe4b5) every 3.0 ms (333 Hz, patched at 0xe5bc;
- * stock was 7.5 ms / 133.3 Hz) in the BT switch position, but skips it entirely in the 2.4G
+ * reply stored at 0x846d04 by callback 0xe4b5) in the BT switch position (7.5 ms / 133.3 Hz on
+ * switch1, 3.0 ms / 333 Hz on switch2; wired Switch 1 uses 7.5 ms / 133.3 Hz gated by imu_enabled),
+ * but skips it entirely in the 2.4G
  * position while USB is active. Fill exactly that gap for the wired D-Input / Switch latches,
  * reusing stock's poll timestamp (0x845fa4) and peer-ready flag (0x845f84).
  * 0x846040 != 0 is stock's own 50 ms poller (0xe4dc), so leave it alone. */
@@ -833,7 +831,8 @@ static void s2_usb_imu_poll(void) {
     uint32_t now = REG_SYSTEM_TICK;
     uint32_t elapsed = now - REG32(0x00845fa4u);
     if (USB_REGS[12] && REG8(0x00846040u) == 0u && (dinput || stock_is_non_ble()) &&
-        REG8(0x00845f84u) == 1u && (dinput ? s2_imu_poll_400_due(elapsed) : elapsed > 48000u)) {
+        REG8(0x00845f84u) == 1u &&
+        (dinput ? s2_imu_poll_400_due(elapsed) : (S2_STATE->imu_enabled && elapsed > 120000u))) {
         REG32(0x00845fa4u) = now;
         stock_uart_request(0x17u, 0, 0u, (const void *)0x0000e4b5u, 0u);
     }

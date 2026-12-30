@@ -7,8 +7,8 @@ SECTIONS
     elite_map_ram = 0x00847f60;
     elite_pnp_ram = elite_map_ram + 116;
     elite_name_ram = elite_map_ram + 124;
-    /* switch2 builds (--defsym wired_usb_ram_reserve=32; switch1: 8) also keep RAM below that for the
-     * wired Pro Controller 2 state (S2_USB @ 0x847f40). */
+    /* switch2 builds (--defsym wired_usb_ram_reserve=32; switch1: 12) also keep RAM below that for the
+     * wired Pro Controller 2 state (S2_USB @ 0x847f40) or switch1 rumble/U2T state (0x847f54..56). */
     /* 2.4G combined-packet & peer-UART state (switch1 reserves 24 + 8 B; switch2 reserves 0 + 0). */
     rf_combo_ram = elite_map_ram - wired_usb_ram_reserve - peer_uart_ram_reserve - rf_combo_ram_reserve;
     peer_uart_ram = rf_combo_ram + rf_combo_ram_reserve;
@@ -31,6 +31,7 @@ SECTIONS
     .hook_rf_ack 0x00000cae : { *(.hook_rf_ack) }
     .hook_rf_imu_tx 0x0000e4d6 : { *(.hook_rf_imu_tx) }
     .hook_peer_uart_init 0x0000d8ee : { *(.hook_peer_uart_init) }
+    .hook_peer_uart_wd 0x000017e0 : { *(.hook_peer_uart_wd) }
     .hook_peer_uart_send 0x00010530 : { *(.hook_peer_uart_send) }
     .hook_peer_uart_rx 0x00000992 : { *(.hook_peer_uart_rx) }
     .hook_rf_imu_poll 0x0000e58c : { *(.hook_rf_imu_poll) }
@@ -122,8 +123,8 @@ SECTIONS
 
     .hook_elite_notify 0x0000e460 : { *(.hook_elite_notify) }
 
-    /* Stock IMU poll interval literal (0xe5bc in 0xe528: 120000 -> 48000 = 3.0 ms / 333 Hz). */
-    .imu_poll_interval 0x0000e5bc : { LONG(48000) }
+    /* BLE IMU poll interval literal (0xe5bc in 0xe528; switch1: 120000 = 7.5 ms, switch2: 48000 = 3.0 ms). */
+    .imu_poll_interval 0x0000e5bc : { LONG(imu_poll_ticks) }
 
     /* Home Ring: five stock-v1.10 call sites, guarded byte-for-byte in build.py. */
     . = 0x0000f54a;

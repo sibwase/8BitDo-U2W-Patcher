@@ -159,7 +159,7 @@ extern s2_usb_state_t g_s2_usb_test_state;
 #define S2_USB ((s2_usb_state_t *)0x00847f40u)
 #endif
 /* Wired mode memory / console probe (8 B at the top of the wired reserve: the tail of the
- * switch2 S2_USB block, an 8 B reserve in switch1 links). */
+ * switch2 S2_USB block; switch1 reserves 12 B total to also hold U2W_RUMBLE_RAM/U2T_PEND_* at 0x847f54..56). */
 typedef struct {
     uint8_t  state;      /* 0 undecided (no VBUS), 1 fixed, 2 probing, 3 probe: detached */
     uint8_t  tries;      /* probe re-enumerations so far */
@@ -388,9 +388,11 @@ typedef struct {
     uint8_t sent;       /* bytes sent since the peer's receive buffer was empty */
     uint8_t frames;     /* low byte of the stick frame counter at boot */
     uint8_t hold;       /* 0 = the peer is up, else how many more messages to hold back at most */
+    uint8_t resets;     /* 1 after a mid-session watchdog reset; disables padding fallback */
 } peer_uart_state_t;
 void s2_peer_uart_init_hook(void);
-void s2_peer_uart_frame_end(void);
+void s2_peer_uart_watchdog_hook(void);
+int  s2_peer_uart_frame_end(void);
 void s2_peer_uart_rx(void);
 void s2_peer_uart_send_hook(const uint8_t *msg, uint32_t len);
 int  s2_rf_imu_tx_hook(uint32_t type, const uint8_t *imu, uint32_t len, uint32_t arg);

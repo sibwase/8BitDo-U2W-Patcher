@@ -62,6 +62,7 @@ def main() -> int:
     }
     image, tail = df.build_rf_image(stock, doc, check_hash=False)
     doc["patched_sha256"] = df.sha256(image + tail)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(doc, indent=2) + "\n")
     print(f"wrote {args.out} (tail {len(tail)}/{df.TAIL_SIZE} bytes, SHA-256 {doc['patched_sha256']})")
     return 0

@@ -23,10 +23,12 @@ uint8_t peer_host_frames;
 uint16_t peer_host_rx;
 uint32_t peer_host_irq = 1;
 uint8_t peer_host_pending, peer_host_pending_time;
+int peer_host_imu_needed = 1;
 
 /* Time in 0.1 us. One byte at 1 Mbaud = 100. */
 static uint64_t now, tx_start, tx_end;
 static uint32_t tx_len, tx_done, inits, waits;
+static int force_start_fail;
 static uint8_t wire[600];
 static int enabled;
 
@@ -97,7 +99,7 @@ int stock_uart_start(uint8_t *b) {
     uint32_t n;
     memcpy(&n, b, 4);
     assert(!(n >> 31));
-    if (now < tx_end) return 0;
+    if (force_start_fail || now < tx_end) return 0;
     receive_until(tx_end);
     assert(tx_done == tx_len && n <= 256u);
     memcpy(wire, b + 4, n);
@@ -248,5 +250,93 @@ int main(void) {
         assert(good == 0u && (!irq_long || m == 2 || bad >= 5u));
     }
     printf("PASS: peer MCU buffer replays are avoided\n");
+
+    /* Regression: busy DMA must preserve TX_ARMED and keep sent accurate across retries. */
+    now = 10000; tx_start = tx_end = 0; tx_len = tx_done = 0; force_start_fail = 0;
+    memset(ring, 0, sizeof(ring)); ring_pos = 0; dma_on = 0;
+    peer_host_frames = 10; peer_host_pending = 0;
+    s2_peer_uart_init_hook();
+    peer_uart_ram.hold = 0;
+    peer_uart_ram.sent = 230;
+    ring_pos = 230;
+    const uint8_t imu_msg[6] = { 0xaa, 0x17, 0x00, 0x00, 0x17, 0x00 };
+    const uint8_t led_msg[15] = { 0xaa, 0x04, 0x09, 0x00, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0x3a, 0x00 };
+    s2_peer_uart_send_hook(imu_msg, sizeof(imu_msg));
+    uint32_t armed_len = 0;
+    memcpy(&armed_len, peer_host_tx, 4);
+    assert(armed_len == (42u | 0x80000000u) && peer_uart_ram.sent == 230u); /* not transmitted yet */
+    /* Busy longer than TX_WAIT_TICKS: frame_end returns 1 and send_hook must NOT overwrite TX_BUF or advance sent. */
+    tx_end = now + 20000u;
+    assert(s2_peer_uart_frame_end() == 1);
+    memcpy(&armed_len, peer_host_tx, 4);
+    assert(armed_len == (42u | 0x80000000u));
+    s2_peer_uart_send_hook(led_msg, sizeof(led_msg));
+    memcpy(&armed_len, peer_host_tx, 4);
+    assert(armed_len == (42u | 0x80000000u) && peer_host_tx[5] == 0x17 && peer_uart_ram.sent == 230u);
+    /* Short busy window: send_hook waits, flushes armed IMU (42 B), waits for it, then sends LED (15 B). */
+    now = 40000; tx_end = now + 1000u; tx_len = tx_done = 0;
+    s2_peer_uart_send_hook(led_msg, sizeof(led_msg));
+    receive_until(tx_end);
+    memcpy(&armed_len, peer_host_tx, 4);
+    assert(armed_len == sizeof(led_msg) && peer_host_tx[5] == 0x04);
+    assert((uint8_t)ring_pos == peer_uart_ram.sent && peer_uart_ram.sent == (uint8_t)(230u + 42u + 15u));
+
+    /* Regression: failed start on unpadded message must NOT advance sent. */
+    now = 60000; tx_end = 0; tx_len = tx_done = 0;
+    uint8_t prev_sent = peer_uart_ram.sent;
+    force_start_fail = 1;
+    s2_peer_uart_send_hook(led_msg, sizeof(led_msg));
+    force_start_fail = 0;
+    assert(peer_uart_ram.sent == prev_sent);
+
+    /* Regression: cold-boot watchdog (while hold != 0) keeps hold counting down and keeps padding enabled. */
+    s2_peer_uart_init_hook();
+    uint32_t inits_before = inits;
+    peer_uart_ram.hold = 87u;
+    s2_peer_uart_watchdog_hook();
+    assert(inits == inits_before + 1u);
+    assert(peer_uart_ram.hold == 87u && peer_uart_ram.sent == 0u && peer_uart_ram.resets == 0u);
+    peer_uart_ram.hold = 0u;
+    peer_uart_ram.sent = 230u;
+    s2_peer_uart_send_hook(imu_msg, sizeof(imu_msg));
+    memcpy(&armed_len, peer_host_tx, 4);
+    assert(armed_len == (42u | 0x80000000u) && peer_uart_ram.sent == 230u);
+
+    /* Regression: mid-session watchdog (hold == 0) cancels TX_ARMED, stays unheld, and disables padding at once. */
+    inits_before = inits;
+    s2_peer_uart_watchdog_hook();
+    memcpy(&armed_len, peer_host_tx, 4);
+    assert(inits == inits_before + 1u && armed_len == 0u);
+    assert(peer_uart_ram.resets == 1u && peer_uart_ram.sent == 0u && peer_uart_ram.hold == 0u);
+    peer_uart_ram.sent = 230u;
+    s2_peer_uart_send_hook(imu_msg, sizeof(imu_msg));
+    memcpy(&armed_len, peer_host_tx, 4);
+    assert(armed_len == sizeof(imu_msg) && peer_uart_ram.sent == (uint8_t)(230u + sizeof(imu_msg)));
+    s2_peer_uart_init_hook();
+    assert(peer_uart_ram.resets == 0u);
+
+    /* Regression: unneeded BLE IMU polls are dropped, PENDING_CMD cleared, and LED traffic keeps sent exact. */
+    now = 90000; tx_end = 0; tx_len = tx_done = 0;
+    peer_uart_ram.hold = 0u;
+    peer_uart_ram.sent = 40u;
+    peer_host_imu_needed = 0;
+    peer_host_pending = 0x17u;
+    s2_peer_uart_send_hook(imu_msg, sizeof(imu_msg));
+    assert(tx_len == 0u && peer_host_pending == 0u && peer_uart_ram.sent == 40u);
+    peer_host_pending = 0x10u; /* never clear non-IMU pending command */
+    s2_peer_uart_send_hook(imu_msg, sizeof(imu_msg));
+    assert(tx_len == 0u && peer_host_pending == 0x10u && peer_uart_ram.sent == 40u);
+    s2_peer_uart_send_hook(led_msg, sizeof(led_msg));
+    assert(tx_len == sizeof(led_msg) && peer_uart_ram.sent == (uint8_t)(40u + sizeof(led_msg)));
+    peer_host_imu_needed = 1;
+
+    /* Regression: unpadded busy wait times out cleanly without touching TX_BUF or leaving IRQs off. */
+    now = 100000; tx_end = now + 20000u; tx_len = 15u; tx_done = 0u;
+    peer_host_tx[0] = 15u; peer_host_tx[1] = 0u; peer_host_tx[2] = 0u; peer_host_tx[3] = 0u;
+    peer_host_tx[5] = 0x04u;
+    prev_sent = peer_uart_ram.sent;
+    s2_peer_uart_send_hook(imu_msg, sizeof(imu_msg));
+    assert(peer_host_irq == 1u && peer_host_tx[5] == 0x04u && peer_uart_ram.sent == prev_sent);
+    printf("PASS: peer UART retry, TX_BUF guard, IMU gating, and watchdog fallback\n");
     return 0;
 }

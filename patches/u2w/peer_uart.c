@@ -31,6 +31,7 @@ extern uint32_t peer_host_tick(void);
 extern int      peer_host_tx_idle(void);
 extern uint32_t peer_host_irq;
 extern uint8_t  peer_host_pending, peer_host_pending_time;
+extern int      peer_host_imu_needed;
 #define TX_BUF       peer_host_tx
 #define TX_IDLE()    peer_host_tx_idle()
 #define TICK()       peer_host_tick()
@@ -70,6 +71,9 @@ extern peer_uart_state_t peer_uart_ram;                     /* link.ld */
 
 extern void stock_uart_init(void);
 extern int  stock_uart_start(uint8_t *dma_buf);             /* 0 = still sending, nothing done */
+#ifndef HOST_TEST
+extern uint8_t stock_is_non_ble(void);
+#endif
 
 /* Put peer UART code in .cave_ext on device builds so .cave stays roomy alongside Home Ring + U2T. */
 #ifdef HOST_TEST
@@ -87,25 +91,71 @@ void s2_peer_uart_init_hook(void) {
     s->sent = 0u;
     s->hold = HOLD_MAX;
     s->frames = STICK_FRAMES;
+    s->resets = 0u;
     TX_LEN = 0u;
     stock_uart_init();
 }
 
+/* Hooked at RAM 0x17e0 (stock UART watchdog after 400 ms without stick frames).
+ * Cold boot (hold != 0): the peer may still be initializing its sensors (>400 ms) and no bytes
+ * have been sent yet, so keep holding without tripping the fallback.
+ * Mid-session (hold == 0): cancel any armed packet, re-init UART, and disable padding immediately
+ * so we never send 36-byte zero bursts at a desynced ring position or add an extra hold blackout. */
+PEER_EXT_CODE void s2_peer_uart_watchdog_hook(void) {
+    peer_uart_state_t *s = &peer_uart_ram;
+    uint32_t irq = IRQ_EN;
+    IRQ_EN = 0u;
+    TX_LEN = 0u;
+#ifndef HOST_TEST
+    __asm__ volatile("" ::: "memory");
+#endif
+    IRQ_EN = irq;
+    stock_uart_init();
+    s->sent = 0u;
+    s->frames = STICK_FRAMES;
+    if (!s->hold) s->resets = 1u;
+}
+
+/* Return 0 when BLE is in a mode that never reads IMU samples (Xbox series/elite or Switch 1 0x3F). */
+PEER_EXT_CODE static int peer_imu_needed(void) {
+#ifdef HOST_TEST
+    return peer_host_imu_needed;
+#else
+    if (stock_is_non_ble()) return 1;                       /* 2.4G / USB: keep 400 Hz / gated 133 Hz */
+    if (S2_STOCK_BT >= S2_BT_ELITE_LATCH) {
+        return *(const volatile uint8_t *)0x0001b92cu == 113u; /* elite-legacy (0b05) carries raw IMU bytes 22..33 */
+    }
+    if (S2_STOCK_BT == 0u) {
+        return S2_STATE->imu_enabled != 0u;                 /* Switch 1 BLE: poll only while subcmd 0x40 enabled IMU */
+    }
+    return 1;                                               /* Stock 8BitDo BLE: Steam Input uses gyro */
+#endif
+}
+
 #ifndef S2_RF_DIAG
-/* Send the waiting message, if any. Called with interrupts off. */
-PEER_EXT_CODE void s2_peer_uart_frame_end(void) {
+/* Send the waiting message, if any. Called with interrupts off. Returns 1 if still armed. */
+PEER_EXT_CODE int s2_peer_uart_frame_end(void) {
     uint32_t len = TX_LEN;
     if (len & TX_ARMED) {
-        TX_LEN = len & ~TX_ARMED;
-        stock_uart_start(TX_BUF);
+        uint32_t n = len & ~TX_ARMED;
+        TX_LEN = n;
+        if (stock_uart_start(TX_BUF)) {
+            peer_uart_ram.sent = (uint8_t)(peer_uart_ram.sent + n);
+            return 0;
+        }
+        TX_LEN = len;                                           /* DMA busy: keep armed so we retry instead of losing sync */
+        return 1;
     }
+    return 0;
 }
 
 #ifndef HOST_TEST
 /* In the UART receive interrupt, after new bytes were stored (hooks.s). */
 PEER_EXT_CODE void s2_peer_uart_rx(void) {
     uint8_t start = (uint8_t)(RX_BYTES - 20u);
-    if (RX_RING[start] == 0xaau && RX_RING[(uint8_t)(start + 1u)] == 3u) s2_peer_uart_frame_end();  /* a stick frame came in last */
+    /* Stick frame header: 0xaa, cmd 0x03, payload length 0x0e (20 bytes total). */
+    if (RX_RING[start] == 0xaau && RX_RING[(uint8_t)(start + 1u)] == 3u &&
+        RX_RING[(uint8_t)(start + 2u)] == 14u) s2_peer_uart_frame_end();
 }
 #endif
 #endif
@@ -125,29 +175,51 @@ void s2_peer_uart_send_hook(const uint8_t *msg, uint32_t len) {
         s->hold = 0u;
     }
 
-    /* Another message before the padded request is on its way: do not keep it waiting. */
-#ifndef S2_RF_DIAG
-    uint32_t irq = IRQ_EN;
-    IRQ_EN = 0u;
-    s2_peer_uart_frame_end();
-    IRQ_EN = irq;
-#endif
+    if (len == IMU_REQ_LEN && msg[1] == CMD_IMU && !peer_imu_needed()) {
+        if (PENDING_CMD == CMD_IMU) PENDING_CMD = 0u;           /* prevent stock 400 ms resend timer from retrying */
+        return;
+    }
 
+#ifndef S2_RF_DIAG
+    /* Spin with IRQs on while an active DMA drains, then take IRQ_EN off across flush + TX_BUF write. */
+    uint32_t irq = 0u;
+    for (;;) {
+        while ((TX_LEN & TX_ARMED) == 0u && !TX_IDLE()) {
+            if ((uint32_t)(TICK() - t0) >= TX_WAIT_TICKS) return;
+        }
+        irq = IRQ_EN;
+        IRQ_EN = 0u;
+        int still_armed = s2_peer_uart_frame_end();
+        if (!still_armed && TX_IDLE()) break;
+        IRQ_EN = irq;
+        if ((uint32_t)(TICK() - t0) >= TX_WAIT_TICKS) return;
+    }
+#else
     /* Stock overwrites the buffer and drops the message when the last one is still being sent. */
     while (!TX_IDLE() && (uint32_t)(TICK() - t0) < TX_WAIT_TICKS) {}
+    if (!TX_IDLE()) return;                                     /* never seen; stock drops it as well */
+#endif
 
-    if (msg[1] == CMD_IMU && len == IMU_REQ_LEN &&
+    if (!s->resets && len == IMU_REQ_LEN && msg[1] == CMD_IMU &&
         (uint8_t)(WRAP_POS - s->sent - IMU_REQ_LEN) <= PAD_WHEN_LEFT) pad = PAD_LEN;
 
-    if (!TX_IDLE()) return;                                     /* never seen; stock drops it as well */
     p += 4;
     for (uint32_t i = 0; i < len; i++) *p++ = msg[i];
     for (uint32_t i = 0; i < pad; i++) *p++ = 0u;
     len += pad;
-    s->sent = (uint8_t)(s->sent + len);
-#ifndef HOST_TEST
-    __asm__ volatile("" ::: "memory");                          /* data first: the interrupt may take it at once */
+#ifndef S2_RF_DIAG
+    if (pad) {
+        TX_LEN = len | TX_ARMED;
+    } else
 #endif
-    TX_LEN = pad ? len | TX_ARMED : len;
-    if (!pad || !TX_ARMED) stock_uart_start(TX_BUF);            /* do not look at TX_LEN: it may be sent already */
+    {
+        TX_LEN = len;
+        if (stock_uart_start(TX_BUF)) s->sent = (uint8_t)(s->sent + len);
+    }
+#ifndef S2_RF_DIAG
+#ifndef HOST_TEST
+    __asm__ volatile("" ::: "memory");
+#endif
+    IRQ_EN = irq;
+#endif
 }

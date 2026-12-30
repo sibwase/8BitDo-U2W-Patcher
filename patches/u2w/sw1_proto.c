@@ -22,9 +22,6 @@ extern uint16_t host_get_triggers_raw(void);
 extern uint8_t  host_get_battery_pct(void);
 extern void     host_get_imu(int16_t *ax, int16_t *ay, int16_t *az,
                              int16_t *gx, int16_t *gy, int16_t *gz);
-extern void     host_flash_read(uint32_t addr, uint32_t len, uint8_t *buf);
-extern void     host_flash_write(uint32_t addr, uint32_t len, const uint8_t *buf);
-extern void     host_flash_erase(uint32_t addr);
 extern void     host_set_rumble(uint8_t left, uint8_t right, uint8_t duration);
 extern int      host_usb_send(const uint8_t *p, uint32_t len, uint8_t report_id);
 extern uint32_t host_get_system_tick(void);
@@ -41,12 +38,8 @@ extern int     stock_gatt_notify(uint16_t conn_h, uint16_t att_h, const uint8_t 
 extern uint8_t stock_get_battery_pct(void);
 extern void    stock_get_imu(int16_t *ax, int16_t *ay, int16_t *az,
                              int16_t *gx, int16_t *gy, int16_t *gz);
-extern void    stock_flash_erase_sector(uint32_t addr);
-extern void    stock_flash_enable_writes(void);
-extern void    stock_flash_protect(void);
 extern uint8_t stock_ll_tx_fifo_num(void);
 extern int     stock_is_non_ble(void);
-extern void    stock_set_rumble(uint8_t left, uint8_t right, uint8_t duration);
 /* Writes Report ID + len bytes to EP4 IN; returns 1 when queued, 0 if busy / not configured. */
 extern int     stock_usb_ep4_send(const uint8_t *buf, uint32_t len, uint8_t report_id);
 #define CALL_USB_SEND(p, l, id)         stock_usb_ep4_send((p), (l), (id))
