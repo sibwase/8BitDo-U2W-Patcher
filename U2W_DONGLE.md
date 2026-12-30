@@ -23,7 +23,7 @@ Unofficial open-source Telink firmware patch for the **8BitDo Ultimate 2 Wireles
 ## Flashing Instructions
 
 ### Option A: Browser (Recommended)
-Open **[sibwase.github.io/8BitDo-Ultimate2-Patcher](https://sibwase.github.io/8BitDo-Ultimate2-Patcher/)** in Chrome, Edge, Brave, or Opera:
+Open **[sibwase.github.io/8BitDo-U2W-Patcher](https://sibwase.github.io/8BitDo-U2W-Patcher/)** in Chrome, Edge, Brave, or Opera:
 1. Power off the controller so the dongle is idle (`2dc8:6013`).
 2. On the **Firmware** tab, scroll to the **2.4G Dongle — 125 Hz Switch Pro** card and click **Connect Dongle**.
 3. Optionally enable **Combined RF packets** if you want the receiver ready for combined stick + IMU packets.

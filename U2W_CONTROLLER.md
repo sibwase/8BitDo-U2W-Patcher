@@ -35,7 +35,7 @@ Unofficial open-source Telink `TLSR8258` firmware patch for the **8BitDo Ultimat
 ## Flashing Instructions
 
 ### Option A: Browser (Recommended)
-Open **[sibwase.github.io/8BitDo-Ultimate2-Patcher](https://sibwase.github.io/8BitDo-Ultimate2-Patcher/)** in Chrome, Edge, Brave, or Opera:
+Open **[sibwase.github.io/8BitDo-U2W-Patcher](https://sibwase.github.io/8BitDo-U2W-Patcher/)** in Chrome, Edge, Brave, or Opera:
 1. Power off the controller, hold **LB + RB**, and plug in USB (`2dc8:3208`).
 2. Click **Connect Bootloader** and save a **Back Up** copy (first time only).
 3. Choose options, run **Check First**, then click **Install Firmware**.

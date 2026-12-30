@@ -5,14 +5,14 @@ Unofficial open-source firmware patcher, live USB tuning, and browser diagnostic
 > [!WARNING]
 > **Flash at your own risk.** This patcher supports **8BitDo Ultimate 2 Wireless (`PID 0x6012`, stock v1.10)** and its **2.4G dongle (`PID 0x6013`, stock v1.06)** ONLY. Do **not** flash onto *Ultimate 2 Bluetooth*, *Ultimate 2C*, or other versions. No proprietary 8BitDo firmware is hosted in this repository. All flashers verify hardware PID and bootloader hashes before erasing anything.
 
-**[Launch WebHID Flasher & Diagnostics →](https://sibwase.github.io/8BitDo-Ultimate2-Patcher/)** *(Chrome, Edge, Brave, Opera)*
+**[Launch WebHID Flasher & Diagnostics →](https://sibwase.github.io/8BitDo-U2W-Patcher/)** *(Chrome, Edge, Brave, Opera)*
 
 ## Supported Hardware & Guides
 
 | Hardware Target | Layout | What Gets Flashed | Tool | Guide |
 | --- | --- | --- | --- | --- |
-| **Ultimate 2 Wireless** (`PID 0x6012`, stock v1.10) | Xbox (A/B/X/Y) | Controller (Telink TLSR8258) | [Web Flasher](https://sibwase.github.io/8BitDo-Ultimate2-Patcher/) / `tools/flash.py` | [U2W_CONTROLLER.md](U2W_CONTROLLER.md) |
-| **Ultimate 2 Wireless** (`PID 0x6013`, stock v1.06) | Xbox (A/B/X/Y) | 2.4G Dongle (Telink) | [Web Flasher](https://sibwase.github.io/8BitDo-Ultimate2-Patcher/) / `tools/u2w_dongle_flash.py` | [U2W_DONGLE.md](U2W_DONGLE.md) |
+| **Ultimate 2 Wireless** (`PID 0x6012`, stock v1.10) | Xbox (A/B/X/Y) | Controller (Telink TLSR8258) | [Web Flasher](https://sibwase.github.io/8BitDo-U2W-Patcher/) / `tools/flash.py` | [U2W_CONTROLLER.md](U2W_CONTROLLER.md) |
+| **Ultimate 2 Wireless** (`PID 0x6013`, stock v1.06) | Xbox (A/B/X/Y) | 2.4G Dongle (Telink) | [Web Flasher](https://sibwase.github.io/8BitDo-U2W-Patcher/) / `tools/u2w_dongle_flash.py` | [U2W_DONGLE.md](U2W_DONGLE.md) |
 
 ## Highlights
 
@@ -23,7 +23,7 @@ Unofficial open-source firmware patcher, live USB tuning, and browser diagnostic
 ## Quick Start
 
 1. Pick your exact device in the [Supported Hardware & Guides](#supported-hardware--guides) table above.
-2. Open **[sibwase.github.io/8BitDo-Ultimate2-Patcher](https://sibwase.github.io/8BitDo-Ultimate2-Patcher/)** in Chrome, Edge, Brave, or Opera (or use the Python CLI tools listed in each guide).
+2. Open **[sibwase.github.io/8BitDo-U2W-Patcher](https://sibwase.github.io/8BitDo-U2W-Patcher/)** in Chrome, Edge, Brave, or Opera (or use the Python CLI tools listed in each guide).
 
 ## Credits & References
 
