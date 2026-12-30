@@ -262,8 +262,7 @@ int s2_phy_update_cb(void) {
     return 0;
 }
 
-#ifdef SW1_MODE
-/* Stock 8BitDo, Xbox and Switch 1 mode: time each report to the radio instead of a free-running timer.
+/* Stock 8BitDo, Xbox and Switch mode: time each report to the radio instead of a free-running timer.
  * Stock's BLE loop (0xd6a0) sends once more than REG_REPORT_US has passed since REG_REPORT_LAST, then
  * restarts from "now". Every main loop delay adds up, so with a 7.5 ms interval the reports were ~8.4 ms
  * apart and about 1 in 8 connection events stayed empty (~117 instead of 133 reports/s).
@@ -280,13 +279,10 @@ void s2_pace_cb(void) {
     REG_REPORT_US = REG_CONN_INTERVAL >> 4;
     REG_REPORT_LAST = REG_SYSTEM_TICK - S2_PACE_LEAD;
 }
-#endif
 
 /* Called from SRAM brx (0x3246) on every connection event right after rf_set_channel */
 int s2_phy_switch_cb(void) {
-#ifdef SW1_MODE
     s2_pace_cb();
-#endif
     uint8_t target = BLT_CONN_PHY[1];
     if (target != REG_PHY_HW && (target == 1u || target == 2u)) {
         rf_ble_switch_phy_1m_2m(target);
@@ -420,6 +416,20 @@ static void s2_tx_dle_init(void) {
     REG8(0x00844a02u)  = 0u;                   /* ll_len_upd_flag          = 0  */
     REG8(0x00844a03u)  = 0u;                   /* ll_len_upd_flag2         = 0  */
 }
+#else
+/* Switch 2 Pro reports are 70 B (63 + 4 L2CAP + 3 ATT), which exceeds stock's 27 B DLE and
+ * splits every report across 3 connection events (~50 reports/s). Repartition the same 640 B
+ * blt_txfifo @ 0x00844670 as 8x80 B (4 DMA + 2 LL + 70 payload + 4 MIC = 80 B, matching
+ * upstream 353b826) and keep RX at 27 B. Runs right after stock_ll_init_slave(). */
+#define S2_LL_REPORT_OCTETS 70u
+static void s2_long_packets(void) {
+    volatile uint8_t *f = (volatile uint8_t *)0x008448f0u;
+    *(volatile uint32_t *)f = 80u;
+    *(volatile uint16_t *)(f + 4u) = 8u;
+    volatile uint8_t *l = f + 0x10eu;                      /* 0x008449fe */
+    *(volatile uint16_t *)l = S2_LL_REPORT_OCTETS;
+    l[2u] = S2_LL_REPORT_OCTETS;                           /* 0x00844a00 */
+}
 #endif
 
 __attribute__((section(".cave.init")))
@@ -428,11 +438,11 @@ void ble_init_hook(void) {
 #ifdef SW1_MODE
     s2_tx_dle_init();
     s2_rf_combo_init();     /* 2.4G loop runs briefly when the mode switch is flipped, before reboot */
+#else
+    s2_long_packets();
 #endif
     if (S2_STOCK_BT) {
-#ifdef SW1_MODE
         REG_PHY_SWITCH_CB = (uint32_t)&s2_pace_cb;
-#endif
         return;
     }
 

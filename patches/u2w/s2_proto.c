@@ -323,7 +323,7 @@ static int s2_emit_response(
     uint8_t out[96];
     unsigned pos = via_vib_cmd ? 14u : 0u;
     if (via_vib_cmd) {
-        for (unsigned i = 0; i < 14u; i++) out[i] = 0u;
+        record_zero(out, 14u);
     }
     uint8_t usb = (uint8_t)(S2_USB_ON() && !via_vib_cmd);
     uint8_t *hdr = out + pos;
@@ -347,9 +347,7 @@ static int s2_emit_response(
         payload[1] = 0u;
         payload[2] = 0u;
         payload[3] = 0u;
-        for (unsigned i = 0u; i < 4u; i++) {
-            payload[4u + i] = data[1u + i];
-        }
+        record_copy(&payload[4], &data[1], 4u);
         for (unsigned i = 0u; i < rlen; i++) {
             payload[8u + i] = sim_flash_byte(addr + i);
         }
@@ -359,9 +357,7 @@ static int s2_emit_response(
             data = s2_const_payload(data[0], &len);
         }
         /* Inline payloads are at most 17 bytes, constants at most 29. */
-        for (unsigned i = 0; i < len; i++) {
-            out[pos + i] = data[i];
-        }
+        record_copy(&out[pos], data, len);
         pos += len;
     }
 
@@ -385,7 +381,7 @@ static void s2_set_pending(
     s->pending_transport = transport;
     s->pending_sub = sub;
     s->pending_len = len;
-    for (uint8_t i = 0; i < len; i++) s->pending_data[i] = data[i];
+    record_copy(s->pending_data, data, len);
 }
 
 static void s2_flush_pending_response(void) {
@@ -435,9 +431,7 @@ static void s2_send_reply(
                 s->pending_q.transport = transport;
                 s->pending_q.sub = sub;
                 s->pending_q.via_vib = via_vib_cmd;
-                for (uint8_t i = 0; i < len; i++) {
-                    s->pending_q.data[i] = data[i];
-                }
+                record_copy(s->pending_q.data, data, len);
             }
             return;
         }
@@ -448,15 +442,13 @@ static void s2_send_reply(
     }
 }
 
-static void s2_get_local_bdaddr(uint8_t out[6]) {
+static __attribute__((noinline)) void s2_get_local_bdaddr(uint8_t out[6]) {
 #ifdef HOST_TEST
     host_get_local_bdaddr(out);
 #else
     /* L8: Telink LL public BD_ADDR at 0x008449e4 */
     const volatile uint8_t *mac = (const volatile uint8_t *)0x008449e4u;
-    for (int i = 0; i < 6; i++) {
-        out[i] = mac[i];
-    }
+    record_copy(out, (const void *)mac, 6u);
 #endif
 }
 
@@ -489,9 +481,7 @@ static void s2_handle_pairing(
             s->pairing_stage = 0u;
             return;
         }
-        for (int i = 0; i < 6; i++) {
-            s->scratch.pair.pending_host_addr[i] = payload[2 + i];
-        }
+        record_copy(s->scratch.pair.pending_host_addr, &payload[2], 6u);
         s->pairing_stage = 1u;
 
         uint8_t reply[9];
@@ -512,16 +502,14 @@ static void s2_handle_pairing(
 
         uint8_t reply[17];
         reply[0] = 0x01u;
-        for (int i = 0; i < 16; i++) {
-            reply[1 + i] = kControllerKeyB1[i];
-        }
+        record_copy(&reply[1], kControllerKeyB1, 16u);
         s2_send_reply(S2_RSP_INLINE, via_vib_cmd, 0x15u, transport, 0x04u, reply, 17u);
     } else if (sub == 0x02u) { /* CONFIRM_LTK */
         /* A console that already holds an LTK for this controller skips 0x04 over USB and
          * confirms its stored key: answer with ours (a mismatch makes it re-key via 0x04). */
         if (s->pairing_stage == 1u && transport == 0u && S2_USB_ON() &&
             (s->have_ltk & S2_BOND_VALID)) {
-            for (int i = 0; i < 16; i++) s->scratch.pair.pending_ltk[i] = s->ltk[i];
+            record_copy(s->scratch.pair.pending_ltk, s->ltk, 16u);
             s->pairing_stage = 2u;
         }
         if (s->pairing_stage < 2u || len < 17u) {
@@ -671,9 +659,7 @@ void s2_handle_command_bytes(uint8_t via_vib_cmd, const uint8_t *data, uint16_t 
         if (plen >= 8u) {
             kind = S2_RSP_FLASH;
             desc[0] = payload[0] > 64u ? 64u : payload[0];
-            for (uint8_t i = 1u; i < 5u; i++) {
-                desc[i] = payload[3u + i];
-            }
+            record_copy(&desc[1], &payload[4], 4u);
         }
     } else if (cmd == 0x07u) {
         id = S2_CONST_Z1;
@@ -953,7 +939,7 @@ void s2_on_ble_disconnect(uint16_t tick, uint8_t pairing) {
     s2_stop_rumble();
     s->enabled_features = 0u;
     s->feature_mask = 0u;
-    for (unsigned i = 0; i < 16u; i++) (&s->cccd_common[0])[i] = 0u;
+    record_zero(&s->cccd_common[0], 16u);
     s->pairing_stage = 0u;
     s->scratch.imu.valid = 0u;
     s->pending_rsp_valid = 0u;
@@ -1255,11 +1241,9 @@ int s2_send_input_report(void) {
     }
 #ifndef HOST_TEST
     if (!usb) {
-    /* Pace input reports to 1 fresh report per BLE connection event with zero
-     * stale TX FIFO queuing, and keep stock's report timer at 1 ms so we never
-     * beat against Switch 2's 5 ms connection interval. */
-    *(volatile uint32_t *)0x00845a00u = 1000u;
-    if (stock_ll_tx_fifo_num() != 0u) {
+    /* s2_pace_cb makes one report due before every connection event. The previous one is then
+     * still waiting for the console to confirm it, so allow one packet in the queue. */
+    if (stock_ll_tx_fifo_num() > 1u) {
         return 1;
     }
     }
@@ -1281,9 +1265,7 @@ int s2_send_input_report(void) {
 #endif
 
     uint8_t rep[63];
-    for (int i = 0; i < 63; i++) {
-        rep[i] = 0u;
-    }
+    record_zero(rep, sizeof(rep));
 
     rep[0] = s->report_seq++;
 
