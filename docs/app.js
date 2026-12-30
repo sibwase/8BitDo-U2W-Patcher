@@ -2661,7 +2661,7 @@ function setupDialogsAndButtons() {
       log("Connected WebHID bootloader 2dc8:3208");
       await readDeviceState();
     } catch (err) {
-      await state.pad.close();
+      if (state.pad) await state.pad.close();
       state.pad = null;
       state.deviceInfo = null;
       $("read-btn").disabled = true;
@@ -2743,7 +2743,7 @@ function setupDialogsAndButtons() {
       log("Connected WebHID dongle bootloader 2dc8:3208");
       await readDongleState();
     } catch (err) {
-      await state.donglePad.close();
+      if (state.donglePad) await state.donglePad.close();
       state.donglePad = null;
       state.dongleInfo = null;
       renderDongleInfo();
@@ -2797,7 +2797,7 @@ function setupDialogsAndButtons() {
       if (!state.motionDev) await attachMotionDevice(dev, false);
     } catch (err) {
       if (state.motionDev === dev) await detachMotion();
-      await state.tunePad.close();
+      if (state.tunePad) await state.tunePad.close();
       state.tunePad = null;
       state.tuneInfo = null;
       updateTuneUi();
