@@ -52,4 +52,3 @@ python3 tools/test_u2w_dongle_flash.py
 ## Related Guides
 
 - [U2W_CONTROLLER.md](U2W_CONTROLLER.md) — Ultimate 2 Wireless controller (`0x6012`, stock v1.10) firmware, modes, and button combos.
-- [U2BT_DONGLE.md](U2BT_DONGLE.md) — Ultimate 2 Bluetooth 2.4G receiver (`0x6011`, stock v1.03) — different hardware platform.
