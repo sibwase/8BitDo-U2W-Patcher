@@ -79,6 +79,7 @@ PATCH_SECTIONS: list[tuple[str, int, int]] = [
     (".hook_rf_imu_poll", 0x0E58C, 4),
     (".hook_rf_scan", 0x05794, 4),
     (".hook_peer_uart_init", 0x0D8EE, 4),
+    (".hook_peer_uart_wd", 0x067E0, 4),
     (".hook_peer_uart_send", 0x10530, 4),
     (".hook_peer_uart_rx", 0x05992, 4),
     (".hook_scan_square", 0x0569E, 4),
@@ -514,9 +515,11 @@ def expected_sector_bytes(image: bytes, addr: int, tail: bytes = b"") -> bytes:
     """Sector contents after flashing image, then optional tail (<= TAIL_SIZE) at APP_END; rest erased."""
     if len(tail) > TAIL_SIZE:
         raise ValueError(f"tail size {len(tail)} > {TAIL_SIZE}")
-    data = image + tail
     off = addr - APP_START
-    prog_len = min(SECTOR_SIZE, len(data) - off)
+    if off < 0 or addr % SECTOR_SIZE != 0:
+        raise ValueError(f"sector address {addr:#x} is out of bounds or unaligned")
+    data = image + tail
+    prog_len = min(SECTOR_SIZE, max(0, len(data) - off))
     return data[off : off + prog_len] + ERASED_SECTOR[prog_len:]
 
 
@@ -560,10 +563,10 @@ def parse_boot_reply(
         raise ValueError(f"unexpected reply prefix {reply[:4].hex(' ')}")
     status = u16(reply, 2)
     got = u16(reply, 4)
-    if status != 0:
-        raise DeviceStatusError(f"device status {status:#06x} for cmd {echo:#06x}")
     if got != echo:
         raise ValueError(f"reply echoed {got:#06x}, expected {echo:#06x}")
+    if status != 0:
+        raise DeviceStatusError(f"device status {status:#06x} for cmd {echo:#06x}")
     if echo == CMD_READ:
         got_addr = int.from_bytes(reply[14:18], "little")
         got_len = u16(reply, 6)

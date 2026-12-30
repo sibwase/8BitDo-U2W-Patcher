@@ -185,23 +185,40 @@ def build_125hz_image(stock: bytes) -> bytes:
     return fix_dongle_checksums(buf)
 
 
+def validate_rf_patch_doc(doc: dict) -> tuple[dict[str, bytes], bytes]:
+    """Validate dongle RF patch schema/sizes before touching the device."""
+    if not isinstance(doc, dict) or doc.get("format") != RF_PATCH_FORMAT:
+        raise ValueError(f"unsupported dongle RF patch format: {doc.get('format') if isinstance(doc, dict) else type(doc).__name__!r}")
+    if doc.get("base_image_sha256") != STOCK_IMAGE_SHA256:
+        raise ValueError("dongle RF patch was built for a different stock image")
+    raw_hooks = doc.get("hooks")
+    if not isinstance(raw_hooks, dict) or set(raw_hooks) != set(RF_HOOKS):
+        raise ValueError(f"unexpected hooks in dongle RF patch: {sorted(raw_hooks) if isinstance(raw_hooks, dict) else raw_hooks!r}")
+    hooks: dict[str, bytes] = {}
+    for name, (_off, stock_bytes) in RF_HOOKS.items():
+        new = bytes.fromhex(raw_hooks[name])
+        if len(new) != len(stock_bytes):
+            raise ValueError(f"hook {name} length {len(new)} != expected {len(stock_bytes)}")
+        hooks[name] = new
+    tail = bytes.fromhex(doc["tail_hex"])
+    if not 0 < len(tail) <= TAIL_SIZE:
+        raise ValueError(f"tail size {len(tail)} outside 1..{TAIL_SIZE}")
+    return hooks, tail
+
+
 def build_rf_image(stock: bytes, doc: dict, check_hash: bool = True) -> tuple[bytes, bytes]:
     """Apply a combined-packet patch on top of the 125 Hz image. Returns (image, tail at APP_END)."""
     if doc.get("format") != RF_PATCH_FORMAT:
         raise ValueError(f"unsupported dongle RF patch format: {doc.get('format')!r}")
     if doc.get("base_image_sha256") != sha256(stock):
         raise ValueError("dongle RF patch was built for a different stock image")
-    if set(doc["hooks"]) != set(RF_HOOKS):
-        raise ValueError(f"unexpected hooks in dongle RF patch: {sorted(doc['hooks'])}")
+    hooks, tail = validate_rf_patch_doc(doc)
     buf = bytearray(build_125hz_image(stock))
     for name, (off, stock_bytes) in RF_HOOKS.items():
-        new = bytes.fromhex(doc["hooks"][name])
-        if len(new) != len(stock_bytes) or buf[off : off + len(new)] != stock_bytes:
+        new = hooks[name]
+        if buf[off : off + len(new)] != stock_bytes:
             raise ValueError(f"stock bytes differ at {name} (+{off:#x})")
         buf[off : off + len(new)] = new
-    tail = bytes.fromhex(doc["tail_hex"])
-    if not 0 < len(tail) <= TAIL_SIZE:
-        raise ValueError(f"tail size {len(tail)} outside 1..{TAIL_SIZE}")
     image = fix_dongle_checksums(buf)
     if check_hash and sha256(image + tail) != doc.get("patched_sha256"):
         raise ValueError("patched dongle image does not match the patch file's patched_sha256")
@@ -265,7 +282,7 @@ def app_read_identify(fd: int) -> int:
     if not r:
         raise RuntimeError("timeout waiting for app CMD_IDENTIFY reply")
     resp = os.read(fd, 64)
-    if resp[0] != APP_REPORT_IN or resp[1] != ub.CLASS:
+    if len(resp) < 20 or resp[0] != APP_REPORT_IN or resp[1] != ub.CLASS:
         raise RuntimeError(f"unexpected app reply: {resp[:10].hex()}")
     return struct.unpack_from("<H", resp, 18)[0]
 
@@ -368,7 +385,7 @@ def expected_sector(image: bytes, addr: int) -> bytes:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
-        description="Patch & flash 8BitDo Ultimate 2 Wireless 2.4G Dongle (0x6013, v1.06) for 125 Hz Switch mode."
+        description="Patch & flash 8BitDo Ultimate 2 Wireless 2.4G Dongle (0x6013, v1.06) for 125 Hz Switch mode, stick center fix, and Square forwarding."
     )
     ap.add_argument(
         "--stock",
@@ -384,7 +401,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--execute",
         action="store_true",
-        help="Actually enter bootloader, erase/write changed sectors, verify, and reboot (default is dry-run)",
+        help="Actually enter bootloader, erase/write changed sectors, and verify (default is dry-run)",
     )
     ap.add_argument(
         "--out",
@@ -411,6 +428,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.rf_patch and not args.rf_patch.is_file():
         raise SystemExit(f"--rf-patch file not found: {args.rf_patch}")
     rf_doc = json.loads(args.rf_patch.read_text()) if args.rf_patch else None
+    if rf_doc is not None:
+        validate_rf_patch_doc(rf_doc)
 
     def build_target(stock_image: bytes) -> tuple[bytes, bytes]:
         if args.restore:
@@ -451,7 +470,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if stock is not None:
         target, tail = build_target(stock)
-        mode_label = "stock v1.06 (62.5 Hz)" if args.restore else "patched v1.06 (125 Hz Switch)"
+        mode_label = "stock v1.06 (62.5 Hz)" if args.restore else "patched v1.06 (125 Hz Switch, stick center, Square)"
         if tail:
             mode_label += f" + combined RF packets ({len(tail)}-byte tail at {APP_END:#x})"
         print(f"Stock source : {stock_src}")

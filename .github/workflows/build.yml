@@ -11,7 +11,9 @@ on:
     branches: [main]
     paths:
       - "patches/u2w/**"
+      - "patches/u2w_dongle/**"
       - "dist/u2w-v1.10-*.patch.json"
+      - "dist/u2w-dongle-*.patch.json"
       - "tools/u2w_boot.py"
       - "tools/u2w_dongle_flash.py"
       - "tools/test_u2w_dongle_flash.py"
@@ -19,7 +21,9 @@ on:
   pull_request:
     paths:
       - "patches/u2w/**"
+      - "patches/u2w_dongle/**"
       - "dist/u2w-v1.10-*.patch.json"
+      - "dist/u2w-dongle-*.patch.json"
       - "tools/u2w_boot.py"
       - "tools/u2w_dongle_flash.py"
       - "tools/test_u2w_dongle_flash.py"
@@ -102,8 +106,8 @@ jobs:
           }
           sw1_rf_secs = {
               ".hook_rf_ring_head", ".hook_rf_stick_send", ".hook_rf_ack", ".hook_rf_imu_tx",
-              ".hook_rf_imu_poll", ".hook_rf_scan", ".hook_peer_uart_init", ".hook_peer_uart_send",
-              ".hook_peer_uart_rx", ".wired_dinput_rate",
+              ".hook_rf_imu_poll", ".hook_rf_scan", ".hook_peer_uart_init", ".hook_peer_uart_wd",
+              ".hook_peer_uart_send", ".hook_peer_uart_rx", ".wired_dinput_rate",
           }
 
           result = {"commit": commit, "has_home_ring": has_home_ring, "variants": {}}
@@ -164,6 +168,7 @@ jobs:
                       "--defsym", f"wired_usb_ram_reserve={usb_reserve}",
                       "--defsym", f"rf_combo_ram_reserve={24 if variant == 'switch1' else 0}",
                       "--defsym", f"peer_uart_ram_reserve={8 if variant == 'switch1' else 0}",
+                      "--defsym", f"imu_poll_ticks={120000 if variant == 'switch1' else 48000}",
                       "--defsym", f"elite_hidmap_reserve={hid_reserve}",
                   ]
                   for name, addr in bmod.STOCK_SYMS.items():

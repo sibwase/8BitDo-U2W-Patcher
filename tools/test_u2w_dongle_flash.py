@@ -222,12 +222,15 @@ def main() -> None:
                     else:
                         assert bootloader_accepts(pad.flash, df.STAGING_START)
 
-            # Oversized tails and patches for another image are refused
-            for bad in ({"tail_hex": "00" * (df.TAIL_SIZE + 1)}, {"base_image_sha256": "0" * 64}):
+            # Oversized tails and patches for another image are refused before writing
+            for bad, needle in (
+                ({"tail_hex": "00" * (df.TAIL_SIZE + 1)}, "tail size"),
+                ({"base_image_sha256": "0" * 64}, "different stock image"),
+            ):
                 Path("bad.json").write_text(json.dumps(doc | bad))
-                pad.writes = 0
+                pad = FakePad(start)
                 err, _ = run("--rf-patch", "bad.json", "--execute")
-                assert err and pad.writes == 0
+                assert needle in err and pad.writes == 0, (needle, err, pad.writes)
         finally:
             os.chdir(cwd)
 

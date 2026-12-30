@@ -265,7 +265,8 @@ def main() -> int:
             for name, (default, choices) in declared_opts.items():
                 chosen = (opts or {}).get(name, default)
                 print(f"option --{name}: {chosen} (choices: {', '.join(choices)}; default {default})")
-            print(f"option --home-ring: {hr_label} (0..100% PWM or stock; default 100%)")
+            if args.home_ring is not None or args.patch is None:
+                print(f"option --home-ring: {hr_label} (0..100% PWM or stock; default 100%)")
 
         print(f"target app SHA-256: {sha256(target)}")
         if tail:
