@@ -7,6 +7,19 @@ Unofficial open-source firmware patcher, live USB tuning, and browser diagnostic
 
 **[Launch WebHID Flasher & Diagnostics →](https://sibwase.github.io/8BitDo-U2W-Patcher/)** *(Chrome, Edge, Brave, Opera)*
 
+<table>
+  <tr>
+    <th align="center">Firmware</th>
+    <th align="center">Tuning</th>
+    <th align="center">Diagnostics</th>
+  </tr>
+  <tr>
+    <td><a href="assets/firmware.jpg"><img src="assets/firmware.jpg" alt="Firmware tab" width="100%"></a></td>
+    <td><a href="assets/tuning.jpg"><img src="assets/tuning.jpg" alt="Tuning tab" width="100%"></a></td>
+    <td><a href="assets/diagnostics.jpg"><img src="assets/diagnostics.jpg" alt="Diagnostics tab" width="100%"></a></td>
+  </tr>
+</table>
+
 ## Supported Hardware & Guides
 
 | Hardware Target | Layout | What Gets Flashed | Tool | Guide |
