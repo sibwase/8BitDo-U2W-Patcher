@@ -50,6 +50,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DIST_PATCHES = {
     "switch2": ROOT / "dist" / "u2w-v1.10-switch2.patch.json",
     "switch1": ROOT / "dist" / "u2w-v1.10-switch1.patch.json",
+    "unified": ROOT / "dist" / "u2w-v1.10-unified.patch.json",
 }
 DEFAULT_VARIANT = "switch2"
 OLD_TAIL = 0x800  # tail size of tools up to v1.3.0
@@ -65,7 +66,8 @@ def main() -> int:
         "--variant",
         choices=tuple(DIST_PATCHES),
         help="Switch mode variant: switch2 = Switch 2 Pro Controller BLE & wired (default), "
-        "switch1 = Switch 1 Pro Controller BLE HOGP & wired",
+        "switch1 = Switch 1 Pro Controller BLE HOGP & wired, "
+        "unified = Switch 1 + Switch 2 + Stock + Xbox in one firmware (A=S2, B=Stock, X=Xbox, Y=S1)",
     )
     ap.add_argument(
         "--patch",

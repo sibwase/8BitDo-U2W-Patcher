@@ -72,13 +72,13 @@ checks = {
     "patch schema accepts all five new sections": all(n in PATCH_SECTION_MAP for n in HOOK_NAMES),
 }
 
-for variant in ("switch1", "switch2"):
+for variant in ("switch1", "switch2", "unified"):
     patch_path = ROOT / "dist" / f"u2w-v1.10-{variant}.patch.json"
     doc = json.loads(patch_path.read_text())
     shared_names = {s["name"] for s in doc["sections"]}
     checks[f"dist {variant} includes all five Home Ring hooks"] = all(n in shared_names for n in HOOK_NAMES)
-    if variant == "switch2":
-        checks["dist switch2 includes .cave_ext with Home Ring payload"] = (
+    if variant in ("switch2", "unified"):
+        checks[f"dist {variant} includes .cave_ext with Home Ring payload"] = (
             ".cave_ext" in shared_names and "patched_tail_sha256" in doc
         )
     target_sec = ".cave" if variant == "switch1" else ".cave_ext"
@@ -109,13 +109,13 @@ checks["parse_home_ring_option rejects invalid values"] = all(
 backup = ROOT / "backups" / "u2w-stock-v1.10.image.bin"
 if backup.is_file():
     stock = load_stock_image(backup)
-    for variant in ("switch1", "switch2"):
+    for variant in ("switch1", "switch2", "unified"):
         patch_path = ROOT / "dist" / f"u2w-v1.10-{variant}.patch.json"
         doc = json.loads(patch_path.read_text())
         for choice in doc["options"]["xbox"]["choices"]:
             patched, tail = apply_patch_file(stock, patch_path, {"xbox": choice})
             ok = sha256(patched) == doc["options"]["xbox"]["choices"][choice]["patched_image_sha256"]
-            if variant == "switch2":
+            if variant in ("switch2", "unified"):
                 ok = ok and sha256(tail) == doc["patched_tail_sha256"]
             checks[f"replay dist {variant} xbox={choice}"] = ok
 

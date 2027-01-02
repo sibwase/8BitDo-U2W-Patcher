@@ -124,6 +124,16 @@ def main() -> None:
         for before, args in ((want, ("--patch", str(patch), "--base", str(fl.DEFAULT_BACKUP))), (device(stock, b"unknown"), ())):
             pad = FakePad(before)
             assert run(pad, *args) and not pad.steps
+
+    # Verify unified variant (NS1 + NS2 + Stock + Xbox) flashes cleanly and restores to stock
+    uni_app, uni_tail = ub.apply_patch_file(stock, fl.DIST_PATCHES["unified"], {"xbox": "elite-legacy"}, home_ring="1")
+    uni_want = device(uni_app, uni_tail)
+    for before in (device(stock, b""), device(old_app, old_tail)):
+        pad = FakePad(before)
+        assert run(pad, "--variant", "unified", "--xbox", "elite-legacy", "--home-ring", "1", "--base", str(fl.DEFAULT_BACKUP)) == ""
+        assert pad.flash == uni_want
+    pad = FakePad(uni_want)
+    assert run(pad, "--restore", str(fl.DEFAULT_BACKUP)) == "" and pad.flash == device(stock, b"")
     print("PASS: flash, restore, power loss and limits of the code area after the app")
 
 
