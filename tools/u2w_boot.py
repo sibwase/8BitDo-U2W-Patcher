@@ -424,12 +424,63 @@ def _find_home_ring_duty_addr(
     return matches[0]
 
 
+STOCK_ADV_APPEAR_ADDR = 0x1B3FA  # 03 19 c4 03 inside stock BLE adv_data
+STOCK_GAP_APPEAR_ADDR = 0x1B44C  # stock_gatt_table[5].pAttrValue (0x2A01, 00 00)
+APPLE_133HZ_OLD = b"\xc4\x03"
+APPLE_133HZ_NEW = b"\xc2\x03"
+SW1_VAL_APPEAR_SIG = b"\xc4\x03\x00\x00\x11\x01\x00\x02"  # val_appear + pad + val_hid_info
+
+
+def _apply_apple_133hz(buf: bytearray, cave_ranges: list[tuple[str, int, int]], sections: list[dict]) -> None:
+    """Switch BLE Gamepad (0x03C4) -> Mouse (0x03C2) appearance for Stock, Xbox, and Switch 1
+    so macOS/iOS negotiate 7.5 ms (133.3 Hz) instead of 15 ms (66.7 Hz). Switch 2 is untouched."""
+    adv_off = STOCK_ADV_APPEAR_ADDR - APP_START
+    if buf[adv_off - 2 : adv_off + 2] != b"\x03\x19" + APPLE_133HZ_OLD:
+        raise ValueError(f"unexpected stock adv appearance bytes at {STOCK_ADV_APPEAR_ADDR:#x}")
+    buf[adv_off : adv_off + 2] = APPLE_133HZ_NEW
+
+    gap_off = STOCK_GAP_APPEAR_ADDR - APP_START
+    if buf[gap_off : gap_off + 2] != b"\x00\x00":
+        raise ValueError(f"unexpected stock GAP appearance bytes at {STOCK_GAP_APPEAR_ADDR:#x}")
+    buf[gap_off : gap_off + 2] = APPLE_133HZ_NEW
+
+    elite_secs = [s for s in sections if s["name"] == ".cave_elite"]
+    if len(elite_secs) != 1:
+        raise ValueError("apple_133hz requires a single .cave_elite section")
+    e_start = int(elite_secs[0]["flash_addr"]) - APP_START
+    e_len = len(bytes.fromhex(elite_secs[0]["data_hex"]))
+    e_hits = [i for i in range(e_len - 3) if buf[e_start + i : e_start + i + 4] == b"\x03\x19" + APPLE_133HZ_OLD]
+    if len(e_hits) != 1:
+        raise ValueError(f"expected 1 elite_adv_data appearance in .cave_elite, found {len(e_hits)}")
+    pos = e_start + e_hits[0] + 2
+    buf[pos : pos + 2] = APPLE_133HZ_NEW
+
+    for sec_name, start, length in cave_ranges:
+        if sec_name != ".cave":
+            continue
+        c_off = start - APP_START
+        ad_hits = [i for i in range(length - 3) if buf[c_off + i : c_off + i + 4] == b"\x03\x19" + APPLE_133HZ_OLD]
+        val_hits = [i for i in range(length - len(SW1_VAL_APPEAR_SIG) + 1)
+                    if buf[c_off + i : c_off + i + len(SW1_VAL_APPEAR_SIG)] == SW1_VAL_APPEAR_SIG]
+        if not ad_hits and not val_hits:
+            continue  # switch2 has no Switch 1 HOGP table in .cave
+        if len(ad_hits) != 1 or len(val_hits) != 1:
+            raise ValueError(
+                f"expected 1 sw1_adv_data and 1 val_appear in .cave, found {len(ad_hits)} and {len(val_hits)}"
+            )
+        ad_pos = c_off + ad_hits[0] + 2
+        buf[ad_pos : ad_pos + 2] = APPLE_133HZ_NEW
+        val_pos = c_off + val_hits[0]
+        buf[val_pos : val_pos + 2] = APPLE_133HZ_NEW
+
+
 def apply_patch_file(
     stock: bytes,
     patch_path: Path,
     options: dict[str, str] | None = None,
     *,
     home_ring: str | None = None,
+    apple_133hz: bool = False,
 ) -> tuple[bytes, bytes]:
     """Apply a redistribution-safe u2w-telink-patch-v1 JSON file onto stock v1.10.
 
@@ -490,33 +541,33 @@ def apply_patch_file(
                 f"patched tail SHA-256 {sha256(tail)} != expected {expected_tail}"
             )
 
-    if home_ring is None:
+    if home_ring is None and not apple_133hz:
         return patched, tail
 
-    mode, ticks, _ = parse_home_ring_option(home_ring)
-    sec_names = {s["name"] for s in sections}
-    if not HOME_RING_HOOK_SECTIONS.issubset(sec_names):
-        raise ValueError("patch file does not include Home Ring PWM hooks")
+    mode, ticks, _ = ("pwm", HOME_RING_DEFAULT_DUTY_TICKS, "100%")
+    skip_names: frozenset[str] = frozenset()
+    if home_ring is not None:
+        mode, ticks, _ = parse_home_ring_option(home_ring)
+        sec_names = {s["name"] for s in sections}
+        if not HOME_RING_HOOK_SECTIONS.issubset(sec_names):
+            raise ValueError("patch file does not include Home Ring PWM hooks")
+        if mode == "stock":
+            skip_names = HOME_RING_HOOK_SECTIONS
 
-    if mode == "stock":
-        buf_stock, tail_stock, _ = _apply_sections(
-            stock, sections, skip_names=HOME_RING_HOOK_SECTIONS
-        )
-        return validate_and_fix_image(buf_stock, stock, fix_sums=True), bytes(tail_stock)
+    out_buf, out_tail, out_caves = _apply_sections(stock, sections, skip_names=skip_names)
+    if apple_133hz:
+        _apply_apple_133hz(out_buf, out_caves, sections)
 
-    assert ticks is not None
-    if ticks == HOME_RING_DEFAULT_DUTY_TICKS:
-        return patched, tail
+    if mode == "pwm" and ticks != HOME_RING_DEFAULT_DUTY_TICKS:
+        assert ticks is not None
+        sec_name, duty_addr = _find_home_ring_duty_addr(doc, out_buf, out_tail, out_caves)
+        new_word = ((HOME_RING_PWM_PERIOD << 16) | ticks).to_bytes(4, "little")
+        if sec_name == ".cave_ext":
+            out_tail[duty_addr - APP_END : duty_addr - APP_END + 4] = new_word
+        else:
+            out_buf[duty_addr - APP_START : duty_addr - APP_START + 4] = new_word
 
-    sec_name, duty_addr = _find_home_ring_duty_addr(doc, buf, tail_buf, cave_ranges)
-    new_word = ((HOME_RING_PWM_PERIOD << 16) | ticks).to_bytes(4, "little")
-    if sec_name == ".cave_ext":
-        tail_buf[duty_addr - APP_END : duty_addr - APP_END + 4] = new_word
-        return patched, bytes(tail_buf)
-
-    app_buf = bytearray(patched)
-    app_buf[duty_addr - APP_START : duty_addr - APP_START + 4] = new_word
-    return validate_and_fix_image(app_buf, stock, fix_sums=True), tail
+    return validate_and_fix_image(out_buf, stock, fix_sums=True), bytes(out_tail)
 
 
 def expected_sector_bytes(image: bytes, addr: int, tail: bytes = b"") -> bytes:

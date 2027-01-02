@@ -113,6 +113,13 @@ def main() -> int:
         "--home-ring",
         help="Home Ring LED brightness: 0..100 (percent PWM, default 100) or 'stock' (100%% GPIO)",
     )
+    ap.add_argument(
+        "--apple-133hz",
+        action="store_true",
+        help="advertise BLE Mouse appearance (0x03C2) in Switch 1, Stock, and Xbox modes "
+        "so macOS/iOS negotiate 7.5 ms (133.3 Hz) instead of 15 ms (66.7 Hz); shows a mouse icon "
+        "and hides the macOS connect battery banner; forget and re-pair after toggling",
+    )
     ap.add_argument("--path", help="select a specific hidraw path")
     ap.add_argument(
         "--recover-unknown",
@@ -130,8 +137,8 @@ def main() -> int:
         sys.exit("cannot combine --restore and --image")
     if args.variant and args.patch:
         sys.exit("cannot combine --variant and --patch")
-    if (args.restore or args.image) and (args.variant or args.patch or args.xbox or args.home_ring is not None):
-        sys.exit("cannot combine --restore/--image with --variant, --patch, --xbox, or --home-ring")
+    if (args.restore or args.image) and (args.variant or args.patch or args.xbox or args.home_ring is not None or args.apple_133hz):
+        sys.exit("cannot combine --restore/--image with --variant, --patch, --xbox, --home-ring, or --apple-133hz")
     hr_label = "100%"
     if args.home_ring is not None:
         try:
@@ -255,7 +262,7 @@ def main() -> int:
             opts = {"xbox": args.xbox} if args.xbox else None
             try:
                 target, tail = apply_patch_file(
-                    stock, patch_path, opts, home_ring=args.home_ring
+                    stock, patch_path, opts, home_ring=args.home_ring, apple_133hz=args.apple_133hz
                 )
                 declared_opts = patch_options(patch_path)
             except ValueError as exc:
@@ -271,6 +278,7 @@ def main() -> int:
                 print(f"option --{name}: {chosen} (choices: {', '.join(choices)}; default {default})")
             if args.home_ring is not None or args.patch is None:
                 print(f"option --home-ring: {hr_label} (0..100% PWM or stock; default 100%)")
+            print(f"option --apple-133hz: {'on (0x03C2)' if args.apple_133hz else 'off (0x03C4)'}")
 
         print(f"target app SHA-256: {sha256(target)}")
         if tail:

@@ -132,6 +132,13 @@ def main() -> None:
         pad = FakePad(before)
         assert run(pad, "--variant", "unified", "--xbox", "elite-legacy", "--home-ring", "1", "--base", str(fl.DEFAULT_BACKUP)) == ""
         assert pad.flash == uni_want
+    # Verify --apple-133hz flips stock adv/GAP, Xbox adv, and SW1 adv/val_appear to 0x03C2
+    for v in ("switch1", "switch2", "unified"):
+        base_a, _ = ub.apply_patch_file(stock, fl.DIST_PATCHES[v], {"xbox": "elite-legacy"})
+        hz_a, _ = ub.apply_patch_file(stock, fl.DIST_PATCHES[v], {"xbox": "elite-legacy"}, apple_133hz=True)
+        assert hz_a[ub.STOCK_ADV_APPEAR_ADDR - ub.APP_START : ub.STOCK_ADV_APPEAR_ADDR - ub.APP_START + 2] == b"\xc2\x03"
+        assert hz_a[ub.STOCK_GAP_APPEAR_ADDR - ub.APP_START : ub.STOCK_GAP_APPEAR_ADDR - ub.APP_START + 2] == b"\xc2\x03"
+        assert base_a != hz_a
     pad = FakePad(uni_want)
     assert run(pad, "--restore", str(fl.DEFAULT_BACKUP)) == "" and pad.flash == device(stock, b"")
     print("PASS: flash, restore, power loss and limits of the code area after the app")
