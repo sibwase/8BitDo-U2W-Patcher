@@ -26,6 +26,7 @@ static const uint8_t u16_gatt_svc[2]     = { 0x01, 0x18 };
 static const uint8_t u16_svc_chg[2]      = { 0x05, 0x2a };
 
 static const uint8_t u16_dis_svc[2]      = { 0x0a, 0x18 };
+static const uint8_t u16_mfr_name[2]     = { 0x29, 0x2a };
 static const uint8_t u16_pnp_id[2]       = { 0x50, 0x2a };
 
 static const uint8_t u16_bat_svc[2]      = { 0x0f, 0x18 };
@@ -42,21 +43,25 @@ static const uint8_t u16_proto_mode[2]   = { 0x4e, 0x2a };
 static const uint8_t cd_dev_name[5]   = CHAR_DECL_16(PROP_READ,                         0x03, 0x00, 0x00, 0x2a);
 static const uint8_t cd_appear[5]     = CHAR_DECL_16(PROP_READ,                         0x05, 0x00, 0x01, 0x2a);
 static const uint8_t cd_svc_chg[5]    = CHAR_DECL_16(PROP_INDICATE,                     0x08, 0x00, 0x05, 0x2a);
-static const uint8_t cd_pnp_id[5]     = CHAR_DECL_16(PROP_READ,                         0x0c, 0x00, 0x50, 0x2a);
-static const uint8_t cd_bat_lvl[5]    = CHAR_DECL_16(PROP_READ | PROP_NOTIFY,           0x0f, 0x00, 0x19, 0x2a);
-static const uint8_t cd_hid_info[5]   = CHAR_DECL_16(PROP_READ,                         0x13, 0x00, 0x4a, 0x2a);
-static const uint8_t cd_report_map[5] = CHAR_DECL_16(PROP_READ,                         0x15, 0x00, 0x4b, 0x2a);
-static const uint8_t cd_hid_ctrl[5]   = CHAR_DECL_16(PROP_WRITE_NR,                     0x17, 0x00, 0x4c, 0x2a);
-static const uint8_t cd_proto_mode[5] = CHAR_DECL_16(PROP_READ | PROP_WRITE_NR,         0x19, 0x00, 0x4e, 0x2a);
-static const uint8_t cd_rep_in30[5]   = CHAR_DECL_16(PROP_READ | PROP_NOTIFY,           0x1b, 0x00, 0x4d, 0x2a);
-static const uint8_t cd_rep_in21[5]   = CHAR_DECL_16(PROP_READ | PROP_NOTIFY,           0x1f, 0x00, 0x4d, 0x2a);
-static const uint8_t cd_rep_in3f[5]   = CHAR_DECL_16(PROP_READ | PROP_NOTIFY,           0x23, 0x00, 0x4d, 0x2a);
-static const uint8_t cd_rep_out01[5]  = CHAR_DECL_16(PROP_READ | PROP_WRITE | PROP_WRITE_NR, 0x27, 0x00, 0x4d, 0x2a);
-static const uint8_t cd_rep_out10[5]  = CHAR_DECL_16(PROP_READ | PROP_WRITE | PROP_WRITE_NR, 0x2a, 0x00, 0x4d, 0x2a);
+static const uint8_t cd_mfr_name[5]   = CHAR_DECL_16(PROP_READ,                         0x0c, 0x00, 0x29, 0x2a);
+static const uint8_t cd_pnp_id[5]     = CHAR_DECL_16(PROP_READ,                         0x0e, 0x00, 0x50, 0x2a);
+static const uint8_t cd_bat_lvl[5]    = CHAR_DECL_16(PROP_READ | PROP_NOTIFY,           0x11, 0x00, 0x19, 0x2a);
+static const uint8_t cd_hid_info[5]   = CHAR_DECL_16(PROP_READ,                         0x15, 0x00, 0x4a, 0x2a);
+static const uint8_t cd_report_map[5] = CHAR_DECL_16(PROP_READ,                         0x17, 0x00, 0x4b, 0x2a);
+static const uint8_t cd_hid_ctrl[5]   = CHAR_DECL_16(PROP_WRITE_NR,                     0x19, 0x00, 0x4c, 0x2a);
+static const uint8_t cd_proto_mode[5] = CHAR_DECL_16(PROP_READ | PROP_WRITE_NR,         0x1b, 0x00, 0x4e, 0x2a);
+static const uint8_t cd_rep_in30[5]   = CHAR_DECL_16(PROP_READ | PROP_NOTIFY,           0x1d, 0x00, 0x4d, 0x2a);
+static const uint8_t cd_rep_in21[5]   = CHAR_DECL_16(PROP_READ | PROP_NOTIFY,           0x21, 0x00, 0x4d, 0x2a);
+static const uint8_t cd_rep_in3f[5]   = CHAR_DECL_16(PROP_READ | PROP_NOTIFY,           0x25, 0x00, 0x4d, 0x2a);
+static const uint8_t cd_rep_out01[5]  = CHAR_DECL_16(PROP_READ | PROP_WRITE | PROP_WRITE_NR, 0x29, 0x00, 0x4d, 0x2a);
+static const uint8_t cd_rep_out10[5]  = CHAR_DECL_16(PROP_READ | PROP_WRITE | PROP_WRITE_NR, 0x2c, 0x00, 0x4d, 0x2a);
 
 /* Static attribute values */
 static const uint8_t val_dev_name[14] = {
     'P','r','o',' ','C','o','n','t','r','o','l','l','e','r'
+};
+static const uint8_t val_mfr_name[8]  = {
+    'N','i','n','t','e','n','d','o'
 };
 static const uint8_t val_appear[2]    = { 0xc4, 0x03 }; /* Gamepad (0x03C4) */
 /* PnP ID: Vendor Source 0x02 (USB), VID 0x057E (Nintendo), PID 0x2009 (Pro Controller), Ver 0x0210 */
@@ -164,9 +169,9 @@ static const uint8_t sw1_report_map[] = {
 /* Zero-initialized backing store for GATT Report characteristic reads (GET_REPORT) */
 static const uint8_t val_empty_report[48] = { 0 };
 
-const telink_attr_t sw1_gatt_table[0x2c] = {
-    /* 0x00: last valid handle index (0x2b = 43) */
-    { 0x2b, 0, 0, 0, 0, 0, 0, 0 },
+const telink_attr_t sw1_gatt_table[0x2e] = {
+    /* 0x00: last valid handle index (0x2d = 45) */
+    { 0x2d, 0, 0, 0, 0, 0, 0, 0 },
 
     /* 0x01..0x05: Generic Access (GAP 0x1800, 5 attributes) */
     { 5, ATT_PERM_READ, 2, 2,  u16_primary_svc, (uint8_t *)u16_gap_svc,  0, 0 },
@@ -181,18 +186,20 @@ const telink_attr_t sw1_gatt_table[0x2c] = {
     { 0, ATT_PERM_READ, 2, 4,  u16_svc_chg,     RAM_PTR(dummy_val),      0, 0 },
     { 0, ATT_PERM_RW,   2, 2,  u16_cccd,        RAM_PTR(cccd_svc),       0, 0 },
 
-    /* 0x0a..0x0c: Device Information (DIS 0x180A, 3 attributes; PnP ID only) */
-    { 3, ATT_PERM_READ, 2, 2,  u16_primary_svc, (uint8_t *)u16_dis_svc,  0, 0 },
+    /* 0x0a..0x0e: Device Information (DIS 0x180A, 5 attributes) */
+    { 5, ATT_PERM_READ, 2, 2,  u16_primary_svc, (uint8_t *)u16_dis_svc,  0, 0 },
+    { 0, ATT_PERM_READ, 2, 5,  u16_char_decl,   (uint8_t *)cd_mfr_name,  0, 0 },
+    { 0, ATT_PERM_READ, 2, 8,  u16_mfr_name,    (uint8_t *)val_mfr_name, 0, 0 },
     { 0, ATT_PERM_READ, 2, 5,  u16_char_decl,   (uint8_t *)cd_pnp_id,    0, 0 },
     { 0, ATT_PERM_READ, 2, 7,  u16_pnp_id,      (uint8_t *)val_pnp_id,   0, 0 },
 
-    /* 0x0d..0x10: Battery Service (0x180F, 4 attributes) */
+    /* 0x0f..0x12: Battery Service (0x180F, 4 attributes) */
     { 4, ATT_PERM_READ, 2, 2,  u16_primary_svc, (uint8_t *)u16_bat_svc,  0, 0 },
     { 0, ATT_PERM_READ, 2, 5,  u16_char_decl,   (uint8_t *)cd_bat_lvl,   0, 0 },
     { 0, ATT_PERM_READ, 2, 1,  u16_bat_lvl,     RAM_PTR(bat_level),      0, 0 },
     { 0, ATT_PERM_RW,   2, 2,  u16_cccd,        RAM_PTR(cccd_bat),       0, 0 },
 
-    /* 0x11..0x2b: Human Interface Device (HID 0x1812, 27 attributes) */
+    /* 0x13..0x2d: Human Interface Device (HID 0x1812, 27 attributes) */
     { 27, ATT_PERM_READ,  2, 2,                     u16_primary_svc, (uint8_t *)u16_hid_svc,    0, 0 },
     { 0,  ATT_PERM_READ,  2, 5,                     u16_char_decl,   (uint8_t *)cd_hid_info,    0, 0 },
     { 0,  ATT_PERM_READ,  2, sizeof(val_hid_info),  u16_hid_info,    (uint8_t *)val_hid_info,   0, 0 },
@@ -203,30 +210,30 @@ const telink_attr_t sw1_gatt_table[0x2c] = {
     { 0,  ATT_PERM_READ,  2, 5,                     u16_char_decl,   (uint8_t *)cd_proto_mode,  0, 0 },
     { 0,  ATT_PERM_RW,    2, 1,                     u16_proto_mode,  RAM_PTR(proto_mode),       0, 0 },
 
-    /* 0x1a..0x1d: Input Report 0x30 (Standard full + IMU) */
+    /* 0x1c..0x1f: Input Report 0x30 (Standard full + IMU) */
     { 0, ATT_PERM_READ, 2, 5, u16_char_decl,  (uint8_t *)cd_rep_in30, 0, 0 },
     { 0, ATT_PERM_READ, 2, 48, u16_report,    (uint8_t *)val_empty_report, 0, 0 },
     { 0, ATT_PERM_RW,   2, 2, u16_cccd,       RAM_PTR(cccd_in30),     0, 0 },
     { 0, ATT_PERM_READ, 2, 2, u16_report_ref, (uint8_t *)ref_in30,    0, 0 },
 
-    /* 0x1e..0x21: Input Report 0x21 (Subcommand reply) */
+    /* 0x20..0x23: Input Report 0x21 (Subcommand reply) */
     { 0, ATT_PERM_READ, 2, 5, u16_char_decl,  (uint8_t *)cd_rep_in21, 0, 0 },
     { 0, ATT_PERM_READ, 2, 48, u16_report,    (uint8_t *)val_empty_report, 0, 0 },
     { 0, ATT_PERM_RW,   2, 2, u16_cccd,       RAM_PTR(cccd_in21),     0, 0 },
     { 0, ATT_PERM_READ, 2, 2, u16_report_ref, (uint8_t *)ref_in21,    0, 0 },
 
-    /* 0x22..0x25: Input Report 0x3F (Simple HID) */
+    /* 0x24..0x27: Input Report 0x3F (Simple HID) */
     { 0, ATT_PERM_READ, 2, 5, u16_char_decl,  (uint8_t *)cd_rep_in3f, 0, 0 },
     { 0, ATT_PERM_READ, 2, 11, u16_report,    (uint8_t *)val_empty_report, 0, 0 },
     { 0, ATT_PERM_RW,   2, 2, u16_cccd,       RAM_PTR(cccd_in3f),     0, 0 },
     { 0, ATT_PERM_READ, 2, 2, u16_report_ref, (uint8_t *)ref_in3f,    0, 0 },
 
-    /* 0x26..0x28: Output Report 0x01 (Rumble + subcommand) */
+    /* 0x28..0x2a: Output Report 0x01 (Rumble + subcommand) */
     { 0, ATT_PERM_READ, 2, 5, u16_char_decl,  (uint8_t *)cd_rep_out01, 0, 0 },
     { 0, ATT_PERM_RW,   2, 48, u16_report,    (uint8_t *)val_empty_report, sw1_out01_write_cb, 0 },
     { 0, ATT_PERM_READ, 2, 2, u16_report_ref, (uint8_t *)ref_out01,    0, 0 },
 
-    /* 0x29..0x2b: Output Report 0x10 (Rumble only) */
+    /* 0x2b..0x2d: Output Report 0x10 (Rumble only) */
     { 0, ATT_PERM_READ, 2, 5, u16_char_decl,  (uint8_t *)cd_rep_out10, 0, 0 },
     { 0, ATT_PERM_RW,   2, 48, u16_report,    (uint8_t *)val_empty_report, sw1_out10_write_cb, 0 },
     { 0, ATT_PERM_READ, 2, 2, u16_report_ref, (uint8_t *)ref_out10,    0, 0 },

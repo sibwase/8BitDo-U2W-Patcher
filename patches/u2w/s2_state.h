@@ -141,13 +141,13 @@ extern s2_state_t g_s2_test_state;
 #define S2_PSTATE S2_STATE_BASE
 #endif
 
-/* Switch 1 BLE HOGP ATT value handles (used when compiled with -DSW1_MODE) */
-#define SW1_H_BAT_LVL       0x000fu
-#define SW1_H_IN30          0x001bu
-#define SW1_H_IN21          0x001fu
-#define SW1_H_IN3F          0x0023u
-#define SW1_H_OUT01         0x0027u
-#define SW1_H_OUT10         0x002au
+/* Switch 1 BLE HOGP ATT value handles (used when compiled with -DSW1_MODE / -DUNIFIED_MODE) */
+#define SW1_H_BAT_LVL       0x0011u
+#define SW1_H_IN30          0x001du
+#define SW1_H_IN21          0x0021u
+#define SW1_H_IN3F          0x0025u
+#define SW1_H_OUT01         0x0029u
+#define SW1_H_OUT10         0x002cu
 #define SW1_BODY_LEN        48u
 #define SW1_USB_BODY_LEN    63u   /* Wired USB reports: Report ID + 63 bytes */
 #define SW1_SIMPLE_BODY_LEN 11u
@@ -470,7 +470,7 @@ void *s2_rf_ring_head_hook(void);
 void s2_rf_stick_send_hook(const uint8_t *data, uint32_t len);
 void s2_rf_ack_hook(uint32_t up);
 #if defined(SW1_MODE) || defined(UNIFIED_MODE)
-extern const telink_attr_t sw1_gatt_table[0x2c];
+extern const telink_attr_t sw1_gatt_table[0x2e];
 extern const uint8_t sw1_adv_data[29];
 extern const uint8_t sw1_scan_rsp[16];
 extern const uint8_t sw1_usb_dev_desc[18];
