@@ -10,10 +10,13 @@ SECTIONS
     /* switch2 builds (--defsym wired_usb_ram_reserve=32; switch1: 12) also keep RAM below that for the
      * wired Pro Controller 2 state (S2_USB @ 0x847f40) or switch1 rumble/U2T state (0x847f54..56). */
     /* 2.4G combined-packet & peer-UART state (switch1 reserves 24 + 8 B; switch2 reserves 0 + 0). */
-    rf_combo_ram = elite_map_ram - wired_usb_ram_reserve - peer_uart_ram_reserve - rf_combo_ram_reserve;
+    ble_event_ram = elite_map_ram - wired_usb_ram_reserve - ble_event_ram_reserve;
+    rf_combo_ram = ble_event_ram - peer_uart_ram_reserve - rf_combo_ram_reserve;
     peer_uart_ram = rf_combo_ram + rf_combo_ram_reserve;
+    /* switch2: gyro zero offset & latest rate (s2_offset_t, 80 B). */
+    s2_offset_ram = rf_combo_ram - s2_offset_ram_reserve;
     /* --xbox-series: the 198-byte HID map needs its own buffer (elite_hidmap_reserve=200). */
-    elite_hidmap_ram = rf_combo_ram - elite_hidmap_reserve;
+    elite_hidmap_ram = s2_offset_ram - elite_hidmap_reserve;
     .elite_stack_top 0x000000d4 : { LONG(elite_hidmap_ram) }
 
     .cave_elite 0x0001c75c : {
@@ -34,7 +37,6 @@ SECTIONS
     .hook_peer_uart_wd 0x000017e0 : { *(.hook_peer_uart_wd) }
     .hook_peer_uart_send 0x00010530 : { *(.hook_peer_uart_send) }
     .hook_peer_uart_rx 0x00000992 : { *(.hook_peer_uart_rx) }
-    .hook_rf_imu_poll 0x0000e58c : { *(.hook_rf_imu_poll) }
     .hook_rf_scan 0x00000794 : { *(.hook_rf_scan) }
 
     /* In relocated code: put Square, which the stock button remap drops, back into the button word. */
@@ -125,8 +127,8 @@ SECTIONS
 
     .hook_elite_notify 0x0000e460 : { *(.hook_elite_notify) }
 
-    /* BLE IMU poll interval literal (0xe5bc in 0xe528; switch1: 120000 = 7.5 ms, switch2: 48000 = 3.0 ms). */
-    .imu_poll_interval 0x0000e5bc : { LONG(imu_poll_ticks) }
+    /* Our version of the stock IMU poller (0xe528..0xe5d0), in the same place. */
+    .imu_poll 0x0000e528 : { *(.imu_poll.entry) *(.imu_poll) . = 168; }
 
     /* Home Ring: five stock-v1.10 call sites, guarded byte-for-byte in build.py. */
     . = 0x0000f54a;
@@ -182,7 +184,7 @@ SECTIONS
     /* In-payload zero padding after the peer image and its checksum (0x286b0..0x28800). */
     .cave_tail 0x000286b0 : { *(.cave.tail.data) }
 
-    /* Erased flash after the app image, in the same last app sector (0x28800..0x29000):
+    /* Erased flash after the app image (0x28800..0x2b000), up to our pairing records:
      * overflow code/rodata beyond the zero caves, carried as .cave_ext in the JSON patch. */
     .cave_ext 0x00028800 : {
         *(.cave.ext.text)

@@ -53,6 +53,14 @@ uint16_t s2_tx_dle_max_octets(uint32_t tx_slot_size) {
 }
 #endif
 
+/* Gyro requests over Bluetooth, timed to the reports instead of every 3 ms: one request comes due each time `phase`
+ * (16 MHz ticks) passes a multiple of `period`. Called on every main loop pass; `elapsed`: since the last request. */
+int s2_imu_ble_due(uint32_t phase, uint32_t elapsed, uint32_t period) {
+    if (period < 40000u) return 0;              /* not connected yet; also keeps this loop short */
+    while (phase >= period) phase -= period;    /* time since it came due */
+    return elapsed > phase && elapsed >= period >> 1;
+}
+
 static inline uint16_t csa2_perm(uint16_t v) {
     v = (uint16_t)(((v & 0xAAAAu) >> 1) | ((v & 0x5555u) << 1));
     v = (uint16_t)(((v & 0xCCCCu) >> 2) | ((v & 0x3333u) << 2));
@@ -275,7 +283,14 @@ int s2_phy_update_cb(void) {
 #define REG_CONN_INTERVAL REG32(0x00844bbcu)   /* 16 MHz ticks */
 #define S2_PACE_LEAD      (188u << 8)          /* 3.0 ms in 16 MHz ticks */
 
+#ifndef SW1_MODE
+extern uint32_t ble_event_ram;
+#endif
+
 void s2_pace_cb(void) {
+#ifndef SW1_MODE
+    ble_event_ram = REG_SYSTEM_TICK;
+#endif
     REG_REPORT_US = REG_CONN_INTERVAL >> 4;
     REG_REPORT_LAST = REG_SYSTEM_TICK - S2_PACE_LEAD;
 }
@@ -342,6 +357,9 @@ static void s2_apply_persisted_tuning(const s2_bt_boot_t *b) {
 
 void s2_bt_mac_init_hook(uint8_t mac[6], uint8_t len) {
     (void)len;
+#ifndef SW1_MODE
+    stock_fill_bytes(&s2_offset_ram, 0u, sizeof(s2_offset_ram));
+#endif
     static const uint8_t kDpadCols[4] = { 1u, 3u, 2u, 4u }; /* Up, Down, Left, Right */
     static const uint8_t kFaceCols[3] = { 2u, 4u, 1u };     /* Y=S2(0), B=Stock(1), X=Elite(2) */
     uint8_t dpad = 0xffu;
@@ -679,6 +697,8 @@ void s2_ble_app_loop_hook(void) {
 void s2_24g_init_hook(void) {
 #ifdef SW1_MODE
     s2_rf_combo_init();
+#else
+    stock_fill_bytes(&s2_offset_ram, 0u, sizeof(s2_offset_ram));
 #endif
     stock_24g_init();
     /* Home + B = DInput (1), Home + X = XInput (0), Home + Y = Switch (2), Home = last used. */
@@ -868,31 +888,75 @@ int s2_usb_vbus_hook(int update) {
     return stock_usb_vbus_poll(update);
 }
 
-/* Stock IMU poller 0xe528 (RAM task 0x408) asks the peer MCU for IMU data (UART cmd 0x17,
- * reply stored at 0x846d04 by callback 0xe4b5) in the BT switch position (7.5 ms / 133.3 Hz on
- * switch1, 3.0 ms / 333 Hz on switch2; wired Switch 1 uses 7.5 ms / 133.3 Hz gated by imu_enabled),
- * but skips it entirely in the 2.4G
- * position while USB is active. Fill exactly that gap for the wired D-Input / Switch latches,
- * reusing stock's poll timestamp (0x845fa4) and peer-ready flag (0x845f84).
- * 0x846040 != 0 is stock's own 50 ms poller (0xe4dc), so leave it alone. */
-static void s2_usb_imu_poll(void) {
 #ifdef SW1_MODE
-    int dinput = USB_REGS[3] == USB_MODE_DINPUT;
-    uint32_t now = REG_SYSTEM_TICK;
-    uint32_t elapsed = now - REG32(0x00845fa4u);
-    if (USB_REGS[12] && REG8(0x00846040u) == 0u && (dinput || stock_is_non_ble()) &&
-        REG8(0x00845f84u) == 1u &&
-        (dinput ? s2_imu_poll_400_due(elapsed) : (S2_STATE->imu_enabled && elapsed > 120000u))) {
-        REG32(0x00845fa4u) = now;
-        stock_uart_request(0x17u, 0, 0u, (const void *)0x0000e4b5u, 0u);
-    }
+#define IMU_EXT_CODE __attribute__((noinline, section(".cave.ext.text")))
 #else
-    if (USB_REGS[12] && REG8(0x00846040u) == 0u && stock_is_non_ble() && REG8(0x00845f84u) == 1u &&
-        (uint32_t)(REG_SYSTEM_TICK - REG32(0x00845fa4u)) > 48000u) {
-        REG32(0x00845fa4u) = REG_SYSTEM_TICK;
-        stock_uart_request(0x17u, 0, 0u, (const void *)0x0000e4b5u, 0u);
-    }
+#define IMU_EXT_CODE __attribute__((noinline, section(".cave.ext.text")))
 #endif
+
+#define IMU_CB_STORE   0x0000e4b5u     /* stock reply callbacks: store it at 0x846d04 */
+#define IMU_CB_RF      0x0000e4cdu     /* send it to the dongle */
+
+#ifndef SW1_MODE
+/* How long before a report over Bluetooth its last gyro request is made (see upstream --imu-log). */
+#define IMU_LEAD_S2     32000u         /* 2.0 ms */
+#define IMU_LEAD_SINGLE 44000u         /* 2.75 ms */
+#define IMU_PERIOD_S2   40000u         /* 2.5 ms: all intervals of a Switch 2 (5, 7.5, 15 ms) are a multiple */
+
+/* Reply in the Switch 2 modes: store it, then add it to the rotation. */
+IMU_EXT_CODE static void s2_imu_motion_reply(const uint8_t *data, uint32_t len) {
+    ((void (*)(const uint8_t *, uint32_t))IMU_CB_STORE)(data, len);
+    s2_motion_sample();
+}
+#define IMU_CB_MOTION  ((uint32_t)&s2_imu_motion_reply)
+#endif
+
+/* Is it time to ask the peer MCU for IMU data? Returns the reply callback, or 0. Not in modes without gyro
+ * data: stock asks in every Bluetooth mode, and in wired XInput with the rear switch on BT. Keep polling for
+ * elite-legacy (045e:0b05, map len 113) which transmits live 6-axis IMU in bytes 23..34.
+ * switch1 stays on its 7.5 ms (133.3 Hz) BLE cadence; switch2 aligns BLE requests to connection events. */
+IMU_EXT_CODE static uint32_t s2_imu_poll_due(uint32_t elapsed) {
+    uint8_t wired = USB_REGS[12], persona = USB_REGS[3];
+    if (wired && persona) {                                     /* D-Input or Switch, either switch position */
+#ifdef SW1_MODE
+        if (persona == USB_MODE_DINPUT) return s2_imu_poll_400_due(elapsed) ? IMU_CB_STORE : 0u;
+        return (S2_STATE->imu_enabled && elapsed > 120000u) ? IMU_CB_STORE : 0u; /* 7.5 ms / 133.3 Hz */
+#else
+        if (persona == USB_MODE_DINPUT) return elapsed > 48000u ? IMU_CB_STORE : 0u;
+        return elapsed > 48000u ? IMU_CB_MOTION : 0u;           /* 3 ms = 333 Hz */
+#endif
+    } else if (stock_is_non_ble()) {
+        if (wired || (uint8_t)(REG_24G_MODE - 1u) > 1u) return 0u; /* XInput */
+#ifdef SW1_MODE
+        return s2_rf_imu_poll_due(elapsed) ? IMU_CB_RF : 0u;
+#else
+        return elapsed > 48000u ? IMU_CB_RF : 0u;
+#endif
+    } else {
+        if (!REG_APP_CONNECTED) return 0u;                      /* also wired XInput */
+        uint8_t latch = S2_STOCK_BT;
+        if (latch >= S2_BT_ELITE_LATCH && *(const volatile uint8_t *)0x0001b92cu != 113u) return 0u;
+#ifdef SW1_MODE
+        if (!latch && !(S2_STATE->input_mode == 0x30u && S2_STATE->imu_enabled)) return 0u;
+        return elapsed > 120000u ? IMU_CB_STORE : 0u;           /* keep NS1 at 7.5 ms / 133.3 Hz */
+#else
+        if (!latch && !(S2_STATE->enabled_features & S2_FEATURE_MOTION)) return 0u;
+        uint32_t cb = latch ? IMU_CB_STORE : IMU_CB_MOTION;
+        uint32_t period = latch ? REG_CONN_INTERVAL : IMU_PERIOD_S2;
+        uint32_t lead = period == IMU_PERIOD_S2 ? IMU_LEAD_S2 : IMU_LEAD_SINGLE;
+        return s2_imu_ble_due(REG_SYSTEM_TICK - ble_event_ram + S2_PACE_LEAD + lead, elapsed, period) ? cb : 0u;
+#endif
+    }
+}
+
+/* Replaces the stock poller at 0xe528, called on every main loop pass (UART cmd 0x17). */
+__attribute__((section(".imu_poll.entry"))) void s2_imu_poll(void) {
+    if (REG8(0x00846040u)) return;                              /* stock's own 50 ms poller runs */
+    uint32_t now = REG_SYSTEM_TICK;
+    uint32_t cb = s2_imu_poll_due(now - REG32(0x00845fa4u));
+    if (!cb) return;
+    REG32(0x00845fa4u) = now;
+    if (REG8(0x00845f84u) == 1u) stock_uart_request(0x17u, 0, 0u, (const void *)cb, 0u);
 }
 
 #ifdef SW1_MODE
@@ -910,9 +974,6 @@ S2_TUNE_CODE static int u2t_try_send_reply(void);
 
 /* Hooked at 0xd9a8 (replaces `tjl 0x112c0`). */
 void s2_usb_poll_hook(void) {
-    if (USB_REGS[3]) {
-        s2_usb_imu_poll();
-    }
     if (!USB_REGS[3]) {
         stock_usb_poll();
 #ifdef SW1_MODE

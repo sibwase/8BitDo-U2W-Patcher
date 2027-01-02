@@ -109,22 +109,6 @@ rf_scan_stub:
     tjl     s2_rf_scan_interval
     tadd    r3, r0, #0
     tpop    {r0, r1, r2, pc}
-
-    .section .hook_rf_imu_poll, "ax"
-    tjl     rf_imu_poll_stub
-
-/* Replaces `r1 = poll interval; cmp r4, r1` at 0xe58c (2.4G only; r4 = ticks since the last IMU poll). */
-    .section .cave.ext.text, "ax"
-    .align  2
-    .thumb_func
-rf_imu_poll_stub:
-    tpush   {r0, r2, r3, lr}
-    tadd    r0, r4, #0
-    tjl     s2_rf_imu_poll_due
-    tadd    r1, r0, #0
-    tpop    {r0, r2, r3}
-    tcmp    r1, #0
-    tpop    {pc}
 #endif
 
     .section .hook_bt_mac_init, "ax"

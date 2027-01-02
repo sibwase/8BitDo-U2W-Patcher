@@ -90,6 +90,37 @@ int main(void) {
     assert(s2_resolve_phy_update(1u, 2u, 0u) == 0u);
     assert(s2_resolve_phy_update(1u, 0u, 2u) == 0u);
     printf("PASS: C s2_resolve_phy_update verified!\n");
+
+    /* 5. Gyro requests: the last one `lead` before each report, the others evenly before it, whatever the interval and
+     * the length of a main loop pass */
+    {
+        const uint32_t ms = 16000u, lead = ms * 3u / 2u, pace = 2u * ms;
+        const struct { uint32_t interval, period; } c[] = {
+            { ms * 5u, ms * 5u / 2u }, { ms * 15u / 2u, ms * 5u / 2u }, { ms * 15u, ms * 5u / 2u },
+            { ms * 15u / 2u, ms * 15u / 2u }, { ms * 45u, ms * 45u },
+        };
+        uint32_t lfsr = 0xace1u;
+        for (unsigned k = 0; k < sizeof(c) / sizeof(c[0]); k++) {
+            uint32_t start = 0xfff00000u, last = start, requests = 0u, events = 400u;    /* the tick wraps */
+            uint32_t end = start + events * c[k].interval;
+            for (uint32_t now = start; (int32_t)(now - end) < 0; ) {
+                uint32_t event = now - (now - start) % c[k].interval;
+                if (s2_imu_ble_due(now - event + pace + lead, now - last, c[k].period)) {
+                    uint32_t to_report = (c[k].interval * 2u - pace - lead - (now - event)) % c[k].period;
+                    assert(now - start < c[k].interval || to_report == 0u || c[k].period - to_report <= ms);
+                    last = now;
+                    requests++;
+                }
+                lfsr = (lfsr >> 1) ^ (0xb400u & (0u - (lfsr & 1u)));
+                now += 1600u + lfsr % (ms - 1600u);      /* 0.1..1 ms */
+            }
+            uint32_t want = events * (c[k].interval / c[k].period);
+            assert(requests + 2u >= want && requests <= want + 2u);
+        }
+        assert(!s2_imu_ble_due(5u, 5u, 0u));             /* not connected yet */
+        assert(!s2_imu_ble_due(5u, 0xfffffff0u, 1u));    /* nonsense does not keep the loop busy */
+    }
+    printf("PASS: Gyro requests follow the reports\n");
     return 0;
 }
 """

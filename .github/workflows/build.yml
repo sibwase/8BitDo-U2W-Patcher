@@ -106,7 +106,7 @@ jobs:
           }
           sw1_rf_secs = {
               ".hook_rf_ring_head", ".hook_rf_stick_send", ".hook_rf_ack", ".hook_rf_imu_tx",
-              ".hook_rf_imu_poll", ".hook_rf_scan", ".hook_peer_uart_init", ".hook_peer_uart_wd",
+              ".hook_rf_scan", ".hook_peer_uart_init", ".hook_peer_uart_wd",
               ".hook_peer_uart_send", ".hook_peer_uart_rx", ".wired_dinput_rate",
           }
 
@@ -144,9 +144,11 @@ jobs:
                   objs = []
                   for src in sources:
                       obj = bdir / (Path(src).stem + ".o")
+                      # Makes s2_proto.c ~70 bytes smaller. Never use -fno-ira-share-spill-slots.
+                      small = ["-fno-move-loop-invariants"] if src == "s2_proto.c" else []
                       subprocess.run([
                           gcc, "-std=gnu99", "-Os", "-Wall", "-Werror", "-ffreestanding", "-fno-builtin",
-                          "-fno-jump-tables", "-ffunction-sections", "-fdata-sections", *defines,
+                          "-fno-jump-tables", "-ffunction-sections", "-fdata-sections", *small, *defines,
                           "-c", str(patches / src), "-o", str(obj),
                       ], check=True)
                       objs.append(str(obj))
@@ -166,9 +168,10 @@ jobs:
                   ld_cmd = [
                       ld, "-N", "-T", str(patches / "link.ld"), "--no-check-sections",
                       "--defsym", f"wired_usb_ram_reserve={usb_reserve}",
+                      "--defsym", f"ble_event_ram_reserve={4 if variant == 'switch2' else 0}",
                       "--defsym", f"rf_combo_ram_reserve={24 if variant == 'switch1' else 0}",
                       "--defsym", f"peer_uart_ram_reserve={8 if variant == 'switch1' else 0}",
-                      "--defsym", f"imu_poll_ticks={120000 if variant == 'switch1' else 48000}",
+                      "--defsym", f"s2_offset_ram_reserve={80 if variant == 'switch2' else 0}",
                       "--defsym", f"elite_hidmap_reserve={hid_reserve}",
                   ]
                   for name, addr in bmod.STOCK_SYMS.items():
@@ -207,6 +210,10 @@ jobs:
 
           (out_dir / "tc32-sections.json").write_text(json.dumps(result, indent=2) + "\n")
           PY
+
+      - name: Simulate compiled switch2 TC32 code against host
+        run: |
+          PATH="/tmp/tc32/bin:$PATH" python3 patches/u2w/test_s2_target.py --build build_ci/switch2/series
 
       - name: Upload compiled open-source sections
         uses: actions/upload-artifact@v4

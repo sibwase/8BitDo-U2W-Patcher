@@ -128,7 +128,7 @@ RF_CODE void s2_rf_combo_init(void) {
 
 RF_CODE static uint32_t rf_imu_poll_due(uint32_t elapsed);
 
-/* Called from 0xe58c on every main loop pass: is it time to ask the peer MCU for an IMU sample?
+/* Called from s2_imu_poll on every main loop pass: is it time to ask the peer MCU for an IMU sample?
  * Serving a request blocks the peer for ~0.5 ms, so stick frames arrive unevenly at this rate; that is
  * fine as long as every frame is scanned (s2_rf_scan_interval). Asking right after a stick frame has
  * not been shown to beat a plain 2.5 ms timer; without that scan change it was worse. */

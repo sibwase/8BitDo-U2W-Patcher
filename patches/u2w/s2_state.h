@@ -67,10 +67,10 @@ typedef struct {
             uint8_t pending_host_addr[6];
         } pair;
         struct {
-            int32_t q[4];          /* Q20 unit quaternion [w, x, y, z] */
+            int32_t q[4];          /* Q24 unit quaternion [w, x, y, z] */
             uint16_t last_tick16;  /* (REG_SYSTEM_TICK >> 10), 15625 Hz */
-            uint16_t sample_time12;/* 12-bit ~960 Hz accumulated motion timestamp */
-            uint16_t sample_frac;  /* Q16 fractional accumulator for 960 Hz */
+            uint16_t sample_time12;/* 12-bit 800 Hz accumulated motion timestamp */
+            uint16_t sample_frac;  /* Q16 fractional accumulator for 800 Hz */
             uint8_t valid;
         } imu;
     } scratch;
@@ -157,6 +157,20 @@ extern s2_usb_state_t g_s2_usb_test_state;
 #define S2_USB (&g_s2_usb_test_state)
 #else
 #define S2_USB ((s2_usb_state_t *)0x00847f40u)
+#endif
+#ifndef SW1_MODE
+/* Gyro data of the Switch 2 modes, 80 B reserved below rf_combo_ram (link.ld), cleared at boot. */
+typedef struct {
+    int32_t  sum[6];
+    int32_t  first[6];
+    int32_t  offset[3];  /* 16.4 per deg/s, in the axes of the report */
+    uint32_t n;          /* still samples in a row */
+    int32_t  rate[3];    /* newest sample without the offset, 32.8 per deg/s */
+    uint16_t tick16;     /* when it came in: REG_SYSTEM_TICK >> 10 */
+} s2_offset_t;
+typedef char s2_offset_fits_in_ram[sizeof(s2_offset_t) == 80u ? 1 : -1];
+extern s2_offset_t s2_offset_ram;
+#define S2_OFFSET (&s2_offset_ram)
 #endif
 /* Wired mode memory / console probe (8 B at the top of the wired reserve: the tail of the
  * switch2 S2_USB block; switch1 reserves 12 B total to also hold U2W_RUMBLE_RAM/U2T_PEND_* at 0x847f54..56). */
@@ -256,6 +270,8 @@ static inline uint8_t s2_slot_mode_set(uint8_t slot_modes, uint8_t slot, uint8_t
     return (uint8_t)((slot_modes & (uint8_t)~(3u << shift)) | ((mode & 3u) << shift));
 }
 
+#define S2_FEATURE_MOTION      0x04u    /* bit in enabled_features */
+
 #define S2_BOND_VALID          0x01u
 #define S2_BOND_DIRTY          0x02u
 #define S2_BOND_READY          0x04u
@@ -309,6 +325,7 @@ int  s2_vib_cmd_write_cb(void *p);
 int  s2_vib_write_cb(void *p);
 int  s2_ltk_req_cb(uint16_t conn_handle, uint8_t *rand, uint16_t ediv);
 int  s2_send_input_report(void);
+void s2_motion_sample(void);
 void s2_on_ble_connect(void);
 void s2_on_ble_disconnect(uint16_t tick, uint8_t pairing);
 void s2_startup_advertising(uint16_t tick, uint8_t pairing);
@@ -370,6 +387,7 @@ void s2_save_bond_diagnostics(void);
 int  s2_l2cap_rx_tap(uint16_t conn_h, uint8_t *raw);
 void s2_phy_reset_1m(void);
 uint8_t s2_resolve_phy_update(uint8_t cur_phy, uint8_t central_to_pad, uint8_t pad_to_central);
+int     s2_imu_ble_due(uint32_t phase, uint32_t elapsed, uint32_t period);
 #ifdef HOST_TEST
 int s2_rf_stick_may_queue(uint32_t head, uint32_t tail, const volatile uint8_t *ring);
 #endif

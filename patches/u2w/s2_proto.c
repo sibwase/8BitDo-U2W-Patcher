@@ -225,6 +225,8 @@ static const uint8_t kFlash_013100_tail[12] = {
     0xa6, 0xf2, 0x62, 0xbd, 0xa8, 0x00, 0x08, 0x3d, 0x2f, 0xed, 0x20, 0x41,
 };
 
+#define S2_OFFSET_CODE __attribute__((noinline))
+
 S2_EXT_CODE static uint8_t sim_flash_byte(uint32_t a) {
     unsigned off = a - 0x013000u;
     unsigned byte = off & 63u;
@@ -555,7 +557,6 @@ static void s2_handle_pairing(
     }
 }
 
-#define S2_FEATURE_MOTION      0x04u
 #define S2_FEATURE_RUMBLE      0x20u
 #define S2_RUMBLE_REPORT_SIZE  33u
 #define S2_RUMBLE_HOLD_TICKS   5u /* 50 ms at the stock 10 ms motor tick */
@@ -973,101 +974,136 @@ static int32_t s2_clamp_i32(int32_t v, int32_t lo, int32_t hi) {
     return v;
 }
 
-static void s2_pack_motion(uint8_t rep[63], unsigned usb) {
-    s2_state_t *s = S2_STATE;
+/* Learn the zero offset of the gyro while the controller lies still, and take it out of g[0..2].
+ * g: gyro xyz (16.4 per deg/s) and accelerometer xyz (4096 per g). Still means that 1024 samples in a row (2.6 s over
+ * Bluetooth) stay within 0.7 deg/s and 12 mg of the first one, which a hand did not in a test. An average above
+ * 10 deg/s is no offset but a slow turn: the data sheets give +-1 deg/s for the ICM-42670-P and +-3 deg/s for the
+ * BMI160 as typical, not as a maximum. The offset is kept until the controller turns off. */
+#define OFFSET_SAMPLES 1024
+S2_OFFSET_CODE static void s2_gyro_offset(int32_t g[6]) {
+    s2_offset_t *o = S2_OFFSET;
+    uint32_t n = o->n, moved = 0u;
+    for (unsigned i = 0; i < 6u; i++) {
+        int32_t v = i < 3u ? g[i] : g[i] >> 2;
+        if (n == 0u) {
+            o->first[i] = v;
+            o->sum[i] = 0;
+        }
+        o->sum[i] += v;
+        if ((uint32_t)(v - o->first[i] + 12) > 24u) moved = 1u;
+    }
+    n++;
+    if (moved) n = 0u;
+    if (n == OFFSET_SAMPLES) {
+        n = 0u;
+        for (unsigned i = 0; i < 3u; i++) {
+            int32_t mean = (o->sum[i] + OFFSET_SAMPLES / 2) >> 10;
+            if ((uint32_t)(mean + 164) <= 328u) o->offset[i] = mean;
+        }
+    }
+    o->n = n;
+    for (unsigned i = 0; i < 3u; i++) g[i] -= o->offset[i];
+}
+
+/* IMU frame of the U2W (+X=USB, +Y=Left, +Z=Up) to the one of a Pro Controller 2 (+X=Right, +Y=USB, +Z=Up):
+ * gyro xyz (16.4 per deg/s), accelerometer xyz (4096 per g). */
+static void s2_read_imu(int32_t v[6]) {
     int16_t u_ax, u_ay, u_az, u_gx, u_gy, u_gz;
     CALL_GET_IMU(&u_ax, &u_ay, &u_az, &u_gx, &u_gy, &u_gz);
+    v[0] = -(int32_t)u_gy; v[1] = u_gx; v[2] = u_gz;
+    v[3] = -(int32_t)u_ay; v[4] = u_ax; v[5] = u_az;
+}
 
-    /* Rotate U2W IMU frame (+X=USB, +Y=Left, +Z=Up, ±8g, ±2000 dps) into
-     * Switch 2 Pro 2 native frame (+X=Right, +Y=USB, +Z=Up, ±8g, ±500 dps). */
-    int32_t accel[3] = { -(int32_t)u_ay, (int32_t)u_ax, (int32_t)u_az };
-    int32_t gyro[3]  = { -(int32_t)u_gy * 2, (int32_t)u_gx * 2, (int32_t)u_gz * 2 };
-    for (unsigned i = 0; i < 3u; i++) {
-        accel[i] = s2_clamp_i32(accel[i], -8192, 8191);
-        gyro[i]  = s2_clamp_i32(gyro[i], -16384, 16383);
-    }
+/* Turn the Q24 unit quaternion q = [w, x, y, z] for `ticks` (64 us) at `rate` (32.8 per deg/s), using 32-bit math
+ * only, in sub-steps of <= 24 ticks (1.5 ms), so that the products below fit in 32 bits
+ * (half-angle per step <= 0.047 rad with all axes at 2000 dps).
+ * 0.5 * (rad(500)/16384) * (1/15625) * 2^20 = 0.0178722 ~= 2343 / 131072. */
+S2_EXT_CODE static void s2_turn(int32_t *q, const int32_t *rate, uint32_t ticks) {
+    while (ticks != 0u) {
+        uint32_t n = ticks > 24u ? 24u : ticks;
+        ticks -= n;
+        int32_t h[3], p[4];
+        for (unsigned i = 0; i < 4u; i++) p[i] = q[i] >> 9;
+        for (unsigned i = 0; i < 3u; i++) h[i] = (((rate[i] * 2343) >> 7) * (int32_t)n + 512) >> 10;
 
-    uint32_t tick = CALL_GET_TICK();
-    uint16_t tick16 = (uint16_t)(tick >> 10); /* 15625 Hz (64 us/tick), wraps cleanly at 2^32 */
-
-    uint16_t dt_ticks = 78u; /* default 5 ms */
-    uint16_t t12;
-    uint8_t dt8 = 5u;
-    if (!s->scratch.imu.valid) {
-        s->scratch.imu.q[0] = 1 << 20;
-        s->scratch.imu.q[1] = 0;
-        s->scratch.imu.q[2] = 0;
-        s->scratch.imu.q[3] = 0;
-        s->scratch.imu.last_tick16 = tick16;
-        t12 = (uint16_t)((tick16 & 0xfffu) | 1u);
-        s->scratch.imu.sample_time12 = t12;
-        s->scratch.imu.sample_frac = 0u;
-        s->scratch.imu.valid = 1u;
-    } else {
-        dt_ticks = (uint16_t)(tick16 - s->scratch.imu.last_tick16);
-        if (dt_ticks == 0u) dt_ticks = 1u;
-        if (dt_ticks > 1562u) dt_ticks = 1562u; /* clamp at 100 ms */
-        s->scratch.imu.last_tick16 = tick16;
-
-        /* Accumulate ~960 Hz timestamp from wrap-safe 15625 Hz elapsed ticks:
-         * 960 / 15625 * 65536 = 4026.53 -> 4027 (0.01% error). */
-        uint32_t acc = (uint32_t)s->scratch.imu.sample_frac + (uint32_t)dt_ticks * 4027u;
-        uint32_t step = acc >> 16;
-        s->scratch.imu.sample_frac = (uint16_t)(acc & 0xffffu);
-        s->scratch.imu.sample_time12 = (uint16_t)((s->scratch.imu.sample_time12 + step) & 0xfffu);
-        t12 = s->scratch.imu.sample_time12;
-        dt8 = step > 255u ? 255u : (uint8_t)step;
-
-        /* Integrate Q20 unit quaternion q = [w, x, y, z] using 32-bit math only,
-         * in sub-steps of <= 96 ticks (6.1 ms) so a late report never clips
-         * the per-step half-angle (<= 0.028 rad at 500 dps).
-         * 0.5 * (rad(500)/16384) * (1/15625) * 2^20 = 0.0178722 ~= 2343 / 131072. */
-        int32_t wx = (gyro[0] * 2343) >> 7;
-        int32_t wy = (gyro[1] * 2343) >> 7;
-        int32_t wz = (gyro[2] * 2343) >> 7;
-        int32_t w = s->scratch.imu.q[0];
-        int32_t x = s->scratch.imu.q[1];
-        int32_t y = s->scratch.imu.q[2];
-        int32_t z = s->scratch.imu.q[3];
-        uint16_t left = dt_ticks;
-        while (left != 0u) {
-            uint16_t n = left > 96u ? 96u : left;
-            left = (uint16_t)(left - n);
-            int32_t hx = (wx * (int32_t)n) >> 10;
-            int32_t hy = (wy * (int32_t)n) >> 10;
-            int32_t hz = (wz * (int32_t)n) >> 10;
-            int32_t w15 = w >> 5, x15 = x >> 5, y15 = y >> 5, z15 = z >> 5;
-
-            w += (-x15 * hx - y15 * hy - z15 * hz) >> 15;
-            x += ( w15 * hx + y15 * hz - z15 * hy) >> 15;
-            y += ( w15 * hy - x15 * hz + z15 * hx) >> 15;
-            z += ( w15 * hz + x15 * hy - y15 * hx) >> 15;
-
-            /* One Newton-Raphson renormalization step in Q14: scale = 1.5 - 0.5*norm2 */
-            int32_t w14 = w >> 6, x14 = x >> 6, y14 = y >> 6, z14 = z >> 6;
-            int32_t norm2_q14 = (w14 * w14 + x14 * x14 + y14 * y14 + z14 * z14) >> 14;
-            int32_t scale_q14 = (3 << 13) - (norm2_q14 >> 1);
-            w = ((w >> 4) * scale_q14) >> 10;
-            x = ((x >> 4) * scale_q14) >> 10;
-            y = ((y >> 4) * scale_q14) >> 10;
-            z = ((z >> 4) * scale_q14) >> 10;
+        int32_t dw = 0;
+        for (unsigned i = 0; i < 3u; i++) {
+            unsigned a = i == 2u ? 0u : i + 1u, b = 3u - i - a;
+            dw -= p[i + 1u] * h[i];
+            q[i + 1u] += (p[0] * h[i] + p[a + 1u] * h[b] - p[b + 1u] * h[a]) >> 11;
         }
-        s->scratch.imu.q[0] = w;
-        s->scratch.imu.q[1] = x;
-        s->scratch.imu.q[2] = y;
-        s->scratch.imu.q[3] = z;
+        q[0] += dw >> 11;
+
+        /* One Newton-Raphson renormalization step: q += q * (1 - norm2) / 2. Scaling q itself and
+         * rounding down cost ~7 Q20 units per step and component: a drift of up to ~0.4 deg/s. */
+        int32_t err = 1 << 28;
+        for (unsigned i = 0; i < 4u; i++) err -= (q[i] >> 10) * (q[i] >> 10);
+        err >>= 15;
+        for (unsigned i = 0; i < 4u; i++) q[i] += ((q[i] >> 10) * err) >> 4;
     }
+}
+
+/* A new IMU sample came in (main loop): add its rate to the rotation, for the time since the one before. */
+S2_EXT_CODE void s2_motion_sample(void) {
+    s2_state_t *s = S2_STATE;
+    s2_offset_t *o = S2_OFFSET;
+    int32_t v[6];
+    s2_read_imu(v);
+    s2_gyro_offset(v);
+    for (unsigned i = 0; i < 3u; i++) o->rate[i] = v[i] * 2;
+    uint16_t now = (uint16_t)(CALL_GET_TICK() >> 10);
+    uint32_t ticks = (uint16_t)(now - o->tick16);
+    o->tick16 = now;
+    if (ticks > 1562u) ticks = 1562u; /* clamp at 100 ms */
+    /* Only while reports have motion data. Otherwise this memory can belong to the pairing, or after plugging in
+     * during an 8BitDo or Xbox Bluetooth connection, still to stock code. */
+    if ((s->enabled_features & S2_FEATURE_MOTION) && s->scratch.imu.valid && s->pairing_stage == 0u)
+        s2_turn(s->scratch.imu.q, o->rate, ticks);
+}
+
+static void s2_pack_motion(uint8_t rep[63]) {
+    s2_state_t *s = S2_STATE;
+    uint16_t tick16 = (uint16_t)(CALL_GET_TICK() >> 10); /* 15625 Hz (64 us/tick), wraps cleanly at 2^32 */
+    int32_t v[6];
+    s2_read_imu(v);
+
+    if (!s->scratch.imu.valid) { /* first report: start from no rotation, 5 ms ago */
+        for (unsigned i = 1; i < 4u; i++) s->scratch.imu.q[i] = 0;
+        s->scratch.imu.q[0] = 1 << 24;
+        s->scratch.imu.last_tick16 = (uint16_t)(tick16 - 78u);
+        s->scratch.imu.valid = 1u;
+    }
+    uint32_t dt_ticks = (uint16_t)(tick16 - s->scratch.imu.last_tick16);
+    if (dt_ticks == 0u) dt_ticks = 1u;
+    if (dt_ticks > 1562u) dt_ticks = 1562u; /* clamp at 100 ms */
+    s->scratch.imu.last_tick16 = tick16;
+
+    /* Accumulate the 800 Hz timestamp of a Pro Controller 2 from wrap-safe 15625 Hz elapsed ticks:
+     * 800 / 15625 * 65536 = 3355.44 -> 3355 (0.01% error). */
+    uint32_t acc = (uint32_t)s->scratch.imu.sample_frac + dt_ticks * 3355u;
+    uint32_t step = acc >> 16;
+    s->scratch.imu.sample_frac = (uint16_t)(acc & 0xffffu);
+    s->scratch.imu.sample_time12 = (uint16_t)((s->scratch.imu.sample_time12 + step) & 0xfffu);
+    uint16_t t12 = s->scratch.imu.sample_time12;
+
+    /* The rotation at this moment: assume the rate of the newest sample since then. Not for more than 15 ms,
+     * in case no new samples come in. */
+    int32_t q[4];
+    for (unsigned i = 0; i < 4u; i++) q[i] = s->scratch.imu.q[i];
+    uint32_t ahead = (uint16_t)(tick16 - S2_OFFSET->tick16);
+    s2_turn(q, S2_OFFSET->rate, ahead > 234u ? 234u : ahead);
 
     /* Smallest-three quaternion encoding: [q0, q1, q2, q3] = [x, y, z, w]. */
     int32_t qc[4] = {
-        s->scratch.imu.q[1],
-        s->scratch.imu.q[2],
-        s->scratch.imu.q[3],
-        s->scratch.imu.q[0],
+        q[1],
+        q[2],
+        q[3],
+        q[0],
     };
-    unsigned omit = 3u;
-    int32_t best = qc[3] < 0 ? -qc[3] : qc[3];
-    for (unsigned i = 0; i < 3u; i++) {
+    unsigned omit = 0u;
+    int32_t best = -1;
+    for (unsigned k = 3u; k < 7u; k++) {    /* q3 first: it wins a tie */
+        unsigned i = k & 3u;
         int32_t a = qc[i] < 0 ? -qc[i] : qc[i];
         if (a > best) {
             best = a;
@@ -1080,36 +1116,25 @@ static void s2_pack_motion(uint8_t rep[63], unsigned usb) {
     /* Selector 0 omits q3 (w), 1 omits q0 (x), 2 omits q1 (y), 3 omits q2 (z). */
     unsigned sel = (omit + 1u) & 3u;
 
-    /* BLE: 40-byte form, Q20 ratios in 21-bit fields from bit 157.
-     * USB: 30-byte compact form (linux-switch2 PROTOCOL.md 26-28): u12 time + u4 delta,
-     * constant 0x0c00, selector, then 25-bit ratios at bits 161/192/223 (31-bit stride),
-     * accel s16 at rep[0x21]/[0x25]/[0x29]. The remaining fields (mid16, U0, U1,
-     * slow_u10) carry no gyro rate and stay zero; the console integrates the quaternion. */
-    unsigned qbits = 21u, qstart = 157u, qstride = 21u;
+    /* 30-byte compact form (linux-switch2 PROTOCOL.md 26-28): u12 time + u4 delta, constant 0x0c00, selector,
+     * then 25-bit ratios at bits 161/192/223 and accel s16 at rep[0x21]/[0x25]/[0x29]. The remaining fields
+     * (mid16, U0, U1, slow_u10) stay zero. A genuine Pro Controller 2 sends this form over USB, and over BLE
+     * when 4-6 ticks (5-7.5 ms) have passed since the last report; its 40-byte forms are for longer steps. */
+    rep[0x0e] = 0x1eu;
     rep[0x0f] = (uint8_t)t12;
-    if (usb) {
-        qbits = 25u; qstart = 161u; qstride = 31u;
-        rep[0x0e] = 0x1eu;
-        rep[0x10] = (uint8_t)((t12 >> 8) | ((dt8 > 15u ? 15u : dt8) << 4));
-        rep[0x12] = 0x0cu;
-        rep[0x13] = (uint8_t)sel;
-    } else {
-        rep[0x0e] = 0x28u;
-        rep[0x10] = (uint8_t)((t12 >> 8) | (dt8 << 4));
-        rep[0x11] = (uint8_t)(dt8 >> 4);
-        rep[0x12] = 0x0fu;
-        rep[0x13] = (uint8_t)(0x03u | (sel << 2));
-    }
+    rep[0x10] = (uint8_t)((t12 >> 8) | ((step > 15u ? 15u : step) << 4));
+    rep[0x12] = 0x0cu;
+    rep[0x13] = (uint8_t)sel;
 
     /* Smallest-three, scaled to the largest component (as in SDL's Switch 2
-     * decoder): send the other three as Q20 ratios to the omitted largest one,
-     * biased by +2^20 into [0, 2^21-1]. Shift-subtract division: |c| <= best,
-     * best >= 2^19. */
+     * decoder): send the other three as Q24 ratios to the omitted largest one,
+     * biased by +2^24 into [0, 2^25-1]. Shift-subtract division: |c| <= best,
+     * best >= 2^23. */
     for (unsigned k = 0; k < 3u; k++) {
         int32_t c = qc[(sel + k) & 3u];
         uint32_t num = (uint32_t)(c < 0 ? -c : c);
         uint32_t ratio = 0u;
-        for (unsigned b = 0; b < qbits; b++) {
+        for (unsigned b = 0; b < 25u; b++) {
             ratio <<= 1;
             if (num >= (uint32_t)best) {
                 num -= (uint32_t)best;
@@ -1117,33 +1142,12 @@ static void s2_pack_motion(uint8_t rep[63], unsigned usb) {
             }
             num <<= 1;
         }
-        int32_t r = c < 0 ? -(int32_t)ratio : (int32_t)ratio;
-        int32_t raw = s2_clamp_i32(r + (1 << (qbits - 1u)), 0, (1 << qbits) - 1);
-        s2_put_bits(rep, qstart + k * qstride, qbits, (uint32_t)raw);
-    }
-    if (usb) {
-        for (unsigned k = 0; k < 3u; k++) {
-            rep[0x21u + 4u * k] = (uint8_t)accel[k];
-            rep[0x22u + 4u * k] = (uint8_t)(accel[k] >> 8);
-        }
-        return;
-    }
-
-    /* A0 (s14), G2 (s15), A1 (s13 x 2), G3 (s15), A2 (s14) */
-    static const struct { uint8_t start; uint8_t stride; uint8_t width; uint8_t src; } kMotion[] = {
-        { 0u, 14u, 14u, 0u }, /* A0 */
-        { 43u, 16u, 15u, 1u }, /* G2 */
-        { 90u, 13u, 13u, 2u }, /* A1 (a >> 1) */
-        { 130u, 16u, 15u, 1u }, /* G3 */
-        { 177u, 14u, 14u, 0u }, /* A2 */
-    };
-    for (unsigned m = 0; m < 5u; m++) {
-        for (unsigned k = 0; k < 3u; k++) {
-            int32_t v = kMotion[m].src == 1u ? gyro[k]
-                      : (kMotion[m].src == 2u ? (accel[k] >> 1) : accel[k]);
-            s2_put_bits(rep, (220u + kMotion[m].start) + k * kMotion[m].stride,
-                        kMotion[m].width, (uint32_t)v);
-        }
+        int32_t raw = (1 << 24) + (c < 0 ? -(int32_t)ratio : (int32_t)ratio);
+        if (raw > (1 << 25) - 1) raw = (1 << 25) - 1;
+        s2_put_bits(rep, 161u + k * 31u, 25u, (uint32_t)raw);
+        int32_t accel = s2_clamp_i32(v[3u + k], -32768, 32767);
+        rep[0x21u + 4u * k] = (uint8_t)accel;
+        rep[0x22u + 4u * k] = (uint8_t)(accel >> 8);
     }
 }
 
@@ -1312,7 +1316,7 @@ int s2_send_input_report(void) {
     rep[0x0b] = (s->enabled_features & S2_FEATURE_RUMBLE) ? 0x38u : 0x30u;
 
     if ((s->enabled_features & S2_FEATURE_MOTION) && s->pairing_stage == 0u) {
-        s2_pack_motion(rep, usb);
+        s2_pack_motion(rep);
     }
 
     if (usb) {
