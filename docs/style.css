@@ -337,7 +337,7 @@ code, pre, .mono { font-family: var(--mono); }
 .opt-group small { margin: 0; font-size: 12px; }
 .switch-notes {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
   text-align: center;
 }

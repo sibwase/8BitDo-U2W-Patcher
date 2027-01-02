@@ -569,7 +569,7 @@ export async function applyPatchObject(stock, doc, options = null, homeRing = nu
 
 /**
  * Inspect an installed [0x5000, 0x2b000) flash dump against the published dist patch JSONs
- * (switch1 & switch2) to detect the flashed variant, Xbox BLE profile, and Home Ring default.
+ * (switch1, switch2, unified) to detect the flashed variant, Xbox BLE profile, and Home Ring default.
  * Zero proprietary bytes are needed; optional `stock` verifies exact "Stock GPIO" hook bytes.
  */
 export function detectInstalledConfig(appAndTail, distDocs, stock = null) {
@@ -694,9 +694,14 @@ export function detectInstalledConfig(appAndTail, distDocs, stock = null) {
     return Boolean(act && bytesEqual(act, exp));
   };
   let variant = null;
-  // switch2 alone populates .cave_tail [0x286b0, 0x28800); both switch1 and switch2 can use .cave_ext.
+  // unified sets both .cave_tail and USB string descriptor hooks; switch2 alone sets .cave_tail.
   if (!isAllBytes(app.subarray(0x286b0 - APP_START, 0x28800 - APP_START), 0)) {
-    variant = "switch2";
+    variant = (
+      matchSection(distDocs.unified, ".hook_usb_str_mfr") ||
+      matchSection(distDocs.unified, ".hook_usb_str_product")
+    )
+      ? "unified"
+      : "switch2";
   } else if (
     matchSection(distDocs.switch1, ".hook_usb_str_mfr") ||
     matchSection(distDocs.switch1, ".hook_usb_str_product") ||
@@ -726,7 +731,7 @@ export function detectInstalledConfig(appAndTail, distDocs, stock = null) {
   }
 
   let xbox = null;
-  const guessDoc = variant ? distDocs[variant] : (distDocs.switch2 || distDocs.switch1);
+  const guessDoc = variant ? distDocs[variant] : (distDocs.unified || distDocs.switch2 || distDocs.switch1);
   if (guessDoc?.options?.xbox?.choices) {
     for (const [choiceName, ch] of Object.entries(guessDoc.options.xbox.choices)) {
       const caveElite = (ch.sections || []).find((s) => s.name === ".cave_elite");
@@ -775,7 +780,7 @@ export function detectInstalledConfig(appAndTail, distDocs, stock = null) {
     const hasPatchedInit = initBytes && readU16LE(initBytes, 0) !== 0xa210;
     if (hasPatchedInit) {
       const cave = readRegion(0x0a040, 12224);
-      const regions = variant === "switch2" ? [tail, cave] : [cave, tail];
+      const regions = (variant === "switch2" || variant === "unified") ? [tail, cave] : [cave, tail];
       let ticks = null;
       for (const r of regions) {
         if (!r) continue;
@@ -1347,7 +1352,7 @@ export function parseTuneReply(reportId, data, expectedCmd = null) {
     cmd,
     status: body[4],
     protoVer: body[5],
-    variant: body[6], // 1 = switch1, 2 = switch2
+    variant: body[6], // 1 = switch1, 2 = switch2, 3 = unified
     activeHrCfg: body[7],
     wiredMode: body[8],
     btMode: body[9],

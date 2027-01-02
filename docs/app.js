@@ -63,7 +63,7 @@ const XBOX_CODE_NAMES = {
   2: "Elite 2",
   3: "Elite 2 Legacy",
 };
-const WIRED_MODE_NAMES = ["XInput", "D-Input", "Switch"];
+const WIRED_MODE_NAMES = ["XInput", "D-Input", "Switch 2", "Switch 1"];
 const SLOT_NAMES = ["Up", "Down", "Left", "Right"];
 const NINTENDO_VID = 0x057e;
 
@@ -777,16 +777,26 @@ function updateTuneUi() {
       ? `Live ${info.activeRumblePct}% (saved ${info.savedRumblePct}%). Save to persist.`
       : `Saved: ${info.savedRumblePct}%. Applies to Switch 1/2, Xbox & D-Input.`;
 
-  const varName = info.variant === 1 ? "Switch 1 Pro" : info.variant === 2 ? "Switch 2 Pro" : `Variant ${info.variant}`;
+  const varName = info.variant === 1
+    ? "Switch 1 Pro"
+    : info.variant === 2
+      ? "Switch 2 Pro"
+      : info.variant === 3
+        ? "Unified (NS1 + NS2)"
+        : `Variant ${info.variant}`;
   const xboxName = XBOX_CODE_NAMES[info.xboxProfile] || "";
-  const wiredName = WIRED_MODE_NAMES[info.wiredMode] || `Mode ${info.wiredMode}`;
+  const wiredName = info.wiredMode === 2
+    ? (info.variant === 1 ? "Switch 1" : "Switch 2")
+    : (WIRED_MODE_NAMES[info.wiredMode] || `Mode ${info.wiredMode}`);
   const btName = info.btMode === 0
-    ? (info.variant === 1 ? "Switch 1" : info.variant === 2 ? "Switch 2" : "Switch")
+    ? (info.variant === 1 ? "Switch 1" : "Switch 2")
     : info.btMode === 1
       ? "Stock 8BitDo"
       : info.btMode === 2
         ? (xboxName ? `Xbox ${xboxName}` : "Xbox")
-        : `Mode ${info.btMode}`;
+        : info.btMode === 3
+          ? "Switch 1"
+          : `Mode ${info.btMode}`;
   const slotName = SLOT_NAMES[info.btSlot] || `Slot ${info.btSlot}`;
   const savedHr = decodeHomeRingCfg(info.savedHrCfg);
   const activeHr = decodeHomeRingCfg(info.activeHrCfg);
@@ -858,7 +868,7 @@ function updateRingAndReview() {
 }
 
 function formatVariantShort(v) {
-  return v === "switch2" ? "Switch 2 Pro" : v === "switch1" ? "Switch 1 Pro" : "Unknown";
+  return v === "unified" ? "Unified (NS1 + NS2)" : v === "switch2" ? "Switch 2 Pro" : v === "switch1" ? "Switch 1 Pro" : "Unknown";
 }
 
 function formatXboxShort(x) {
@@ -882,7 +892,7 @@ function setOptionDiff(id, cur, next) {
 
 function preselectFromInstalled(cfg) {
   if (!cfg || cfg.kind === "stock") return;
-  if (cfg.variant === "switch1" || cfg.variant === "switch2") {
+  if (cfg.variant === "switch1" || cfg.variant === "switch2" || cfg.variant === "unified") {
     state.variant = cfg.variant;
     setToggleGroup("#opt-variant button", "value", state.variant);
   }
@@ -958,11 +968,16 @@ function updateReviewSummary() {
   heading.textContent = isCustom ? "Changes" : "Will install";
 
   const items = [];
+  const variantDetail = state.variant === "unified"
+    ? "Unified (A = Switch 2, B = Stock, X = Xbox, Y = Switch 1)"
+    : state.variant === "switch2"
+      ? "Switch 2 Pro (057e:2069)"
+      : "Switch 1 Pro (057e:2009)";
   if (isCustom) {
     if (curVariant && curVariant !== nextVariantLabel) {
       items.push({ text: `Switch: ${curVariant} → ${nextVariantLabel}` });
     } else if (!curVariant) {
-      items.push({ text: `Switch: ${state.variant === "switch2" ? "Switch 2 Pro (057e:2069)" : "Switch 1 Pro (057e:2009)"}` });
+      items.push({ text: `Switch: ${variantDetail}` });
     }
     if (curXbox && curXbox !== nextXboxLabel) {
       items.push({ text: `Xbox: ${curXbox} → ${xboxLabels[state.xbox] || nextXboxLabel}` });
@@ -985,7 +1000,7 @@ function updateReviewSummary() {
     }
   } else {
     setInstallMode("default");
-    items.push({ text: `Switch: ${state.variant === "switch2" ? "Switch 2 Pro (057e:2069)" : "Switch 1 Pro (057e:2009)"}` });
+    items.push({ text: `Switch: ${variantDetail}` });
     items.push({ text: `Xbox: ${xboxLabels[state.xbox] || nextXboxLabel}` });
     items.push({ text: `Home Ring: ${nextHrLabel}` });
   }
@@ -1130,9 +1145,13 @@ async function readDeviceState({ quiet = false } = {}) {
     installedCfg = { kind: "stock" };
   } else {
     try {
-      const [sw1Doc, sw2Doc] = await Promise.all([fetchPatch("switch1"), fetchPatch("switch2")]);
+      const [sw1Doc, sw2Doc, uniDoc] = await Promise.all([
+        fetchPatch("switch1"),
+        fetchPatch("switch2"),
+        fetchPatch("unified"),
+      ]);
       const stockBytes = state.activeBackup ? new Uint8Array(state.activeBackup.bytes) : null;
-      installedCfg = detectInstalledConfig(appAndTail, { switch1: sw1Doc, switch2: sw2Doc }, stockBytes);
+      installedCfg = detectInstalledConfig(appAndTail, { switch1: sw1Doc, switch2: sw2Doc, unified: uniDoc }, stockBytes);
       log(
         `detected config: ${installedCfg.kind}` +
         (installedCfg.variant ? ` variant=${installedCfg.variant}` : "") +
