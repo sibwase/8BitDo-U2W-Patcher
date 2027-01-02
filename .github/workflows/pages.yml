@@ -33,7 +33,7 @@ jobs:
         run: |
           mkdir -p _site/dist
           cp docs/index.html docs/style.css docs/boot.js docs/app.js docs/u2w_boot.js docs/storage.js _site/
-          cp dist/u2w-v1.10-switch1.patch.json dist/u2w-v1.10-switch2.patch.json dist/u2w-dongle-v1.06-combined-rf.patch.json _site/dist/
+          cp dist/u2w-v1.10-switch1.patch.json dist/u2w-v1.10-switch2.patch.json dist/u2w-v1.10-unified.patch.json dist/u2w-dongle-v1.06-combined-rf.patch.json _site/dist/
 
       - name: Smoke-test JS patcher against dist JSON
         run: |
@@ -144,7 +144,7 @@ jobs:
             throw new Error("sw1 rumble packet failed");
           }
           const distDocs = {};
-          for (const v of ["switch1", "switch2"]) {
+          for (const v of ["switch1", "switch2", "unified"]) {
             const doc = JSON.parse(fs.readFileSync(`./_site/dist/u2w-v1.10-${v}.patch.json`, "utf8"));
             if (doc.format !== "u2w-telink-patch-v1") throw new Error(v);
             distDocs[v] = doc;
@@ -200,6 +200,27 @@ jobs:
           const detOldSw1 = detectInstalledConfig(olderSw1, distDocs, null);
           if (detOldSw1.kind !== "older" || detOldSw1.variant !== "switch1" || detOldSw1.xbox !== "elite-legacy" || detOldSw1.homeRingPct !== 1) {
             throw new Error(`detectInstalledConfig switch1 older fallback failed: ${JSON.stringify(detOldSw1)}`);
+          }
+          // Smoke-test unified exact & older fallback.
+          const uniDoc = distDocs.unified;
+          const fakeUni = new Uint8Array(IMAGE_SIZE + TAIL_SIZE);
+          fakeUni.fill(0xff, IMAGE_SIZE);
+          for (const sec of [...uniDoc.sections, ...uniDoc.options.xbox.choices["elite-legacy"].sections]) {
+            const addr = Number(sec.flash_addr);
+            const hex = sec.data_hex;
+            for (let i = 0; i < hex.length; i += 2) {
+              fakeUni[addr - APP_START + (i >> 1)] = parseInt(hex.slice(i, i + 2), 16);
+            }
+          }
+          const detUni = detectInstalledConfig(fakeUni, distDocs, null);
+          if (detUni.kind !== "exact" || detUni.variant !== "unified" || detUni.xbox !== "elite-legacy" || detUni.homeRingPct !== 100) {
+            throw new Error(`detectInstalledConfig unified failed: ${JSON.stringify(detUni)}`);
+          }
+          const olderUni = fakeUni.slice();
+          olderUni[IMAGE_SIZE] ^= 0xff;
+          const detOldUni = detectInstalledConfig(olderUni, distDocs, null);
+          if (detOldUni.kind !== "older" || detOldUni.variant !== "unified" || detOldUni.xbox !== "elite-legacy" || detOldUni.homeRingPct !== 100) {
+            throw new Error(`detectInstalledConfig unified older fallback failed: ${JSON.stringify(detOldUni)}`);
           }
           const r = buildBootPacket(CMD_READ, { addr: 0x5000, length: 46 });
           if (r[13] !== 0x00 || r[14] !== 0x50) throw new Error("read addr");
