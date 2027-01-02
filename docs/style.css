@@ -541,6 +541,8 @@ code, pre, .mono { font-family: var(--mono); }
 .card.is-inactive input[type="range"] { cursor: not-allowed; }
 .card:has(.info-tip:hover),
 .card:has(.info-tip:focus-within) { position: relative; z-index: 25; }
+.card.is-inactive:has(.info-tip:hover),
+.card.is-inactive:has(.info-tip:focus-within) { opacity: 1; filter: none; }
 .review-list { margin: 8px 0 12px; padding-left: 18px; color: var(--text); font-size: 13px; }
 .review-list li { margin: 4px 0; }
 .review-list li.no-changes { list-style: none; margin-left: -18px; color: var(--ok); }
@@ -654,7 +656,7 @@ code, pre, .mono { font-family: var(--mono); }
 
 /* Stick test (circularity + center drift/noise + calibration tooltip) */
 .head-with-tip { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.info-tip { position: relative; display: inline-flex; align-items: center; outline: none; }
+.info-tip { position: relative; display: inline-flex; align-items: center; vertical-align: middle; outline: none; }
 .info-trigger {
   font-size: 11px;
   color: var(--muted);
@@ -684,6 +686,7 @@ code, pre, .mono { font-family: var(--mono); }
   text-align: left;
 }
 .info-tip.tip-right .info-popover { left: auto; right: 0; }
+.info-tip.tip-up .info-popover { top: auto; bottom: calc(100% + 8px); }
 .info-popover strong { color: var(--text); display: block; margin-bottom: 4px; }
 .info-popover b { color: var(--text); font-weight: 600; }
 .info-popover ol { margin: 0; padding-left: 16px; }
