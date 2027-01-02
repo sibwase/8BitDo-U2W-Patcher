@@ -48,6 +48,7 @@ jobs:
             HOME_RING_PWM_PERIOD,
             IMAGE_SIZE,
             METADATA_LEN,
+            TAIL_SIZE,
             DONGLE_APP_START,
             DONGLE_CHECKSUM_ADDR,
             DONGLE_IMAGE_SIZE,
@@ -150,7 +151,7 @@ jobs:
           }
           // Smoke-test detectInstalledConfig against synthesized flash layouts from dist JSON.
           const sw2Doc = distDocs.switch2;
-          const fakeApp = new Uint8Array(IMAGE_SIZE + 0x800);
+          const fakeApp = new Uint8Array(IMAGE_SIZE + TAIL_SIZE);
           fakeApp.fill(0xff, IMAGE_SIZE);
           for (const sec of [...sw2Doc.sections, ...sw2Doc.options.xbox.choices["elite-legacy"].sections]) {
             const addr = Number(sec.flash_addr);
@@ -172,7 +173,7 @@ jobs:
           }
           // Smoke-test switch1 exact & older fallback with .cave_ext populated and 1% PWM.
           const sw1Doc = distDocs.switch1;
-          const fakeSw1 = new Uint8Array(IMAGE_SIZE + 0x800);
+          const fakeSw1 = new Uint8Array(IMAGE_SIZE + TAIL_SIZE);
           fakeSw1.fill(0xff, IMAGE_SIZE);
           for (const sec of [...sw1Doc.sections, ...sw1Doc.options.xbox.choices["elite-legacy"].sections]) {
             const addr = Number(sec.flash_addr);
