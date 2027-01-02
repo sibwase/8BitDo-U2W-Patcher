@@ -21,6 +21,7 @@ import {
   LOGICAL_PID,
   METADATA_LEN,
   METADATA_START,
+  OLD_TAIL,
   SECTOR_SIZE,
   STOCK_IMAGE_SHA256,
   TAIL_SIZE,
@@ -1062,7 +1063,7 @@ function renderDeviceInfo() {
     ["Bootloader SHA-256", info.bootSha],
     ["Update Metadata", info.metaOk ? "OK (idle)" : info.metaMsg],
     ["App SHA-256", info.curSha],
-    ["Tail [0x28800, 0x29000)", info.hasTail ? "Contains .cave_ext data" : "Erased (0xff)"],
+    ["Tail [0x28800, 0x2b000)", info.hasTail ? "Contains .cave_ext data" : "Erased (0xff)"],
   ];
   if (cfg && cfg.kind !== "stock") {
     rows.push(["Detected Variant", cfg.variant ? formatVariantShort(cfg.variant) : "Unknown"]);
@@ -1186,8 +1187,10 @@ async function runPlan(isRestore, execute) {
       }
       log(`WARNING: recovery enabled; overwriting unrecognized app (${err.message})`);
     }
-  } else if (info.hasTail) {
+  } else if (!isAllBytes(info.curTail.subarray(0, OLD_TAIL), 0xff)) {
     throw new Error("Stock v1.10 has unexpected non-erased bytes in tail [0x28800, 0x29000)");
+  } else if (info.hasTail) {
+    log("device tail [0x29000, 0x2b000) holds data left by an earlier custom flash");
   }
 
   let target;
@@ -1263,7 +1266,7 @@ async function runPlan(isRestore, execute) {
     const addr = planned[idx];
     const exp = expectedSectorBytes(target, addr, tail);
     const off = addr - APP_START;
-    const progLen = Math.min(SECTOR_SIZE, flashLen - off);
+    const progLen = Math.max(0, Math.min(SECTOR_SIZE, flashLen - off));
     const pctBase = (idx / planned.length) * 90;
 
     setStatus(`[${idx + 1}/${planned.length}] Erasing 0x${addr.toString(16)}`, "busy", pctBase);

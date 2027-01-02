@@ -26,8 +26,11 @@ export const APP_START = 0x5000;
 export const IMAGE_SIZE = 0x23800;
 export const APP_END = APP_START + IMAGE_SIZE;
 export const SECTOR_SIZE = 0x1000;
-export const ERASE_END = (APP_END + SECTOR_SIZE - 1) & -SECTOR_SIZE;
+// Flash after the app, up to our pairing records (0x2b000/0x2c000): erased in stock and not used by stock code.
+// Holds the optional .cave_ext code/data.
+export const ERASE_END = 0x2b000;
 export const TAIL_SIZE = ERASE_END - APP_END;
+export const OLD_TAIL = 0x800; // tail size of tools up to v1.3.0
 export const METADATA_START = 0x31000;
 export const METADATA_LEN = 0x34;
 export const PENDING_UPDATE_MAGIC = 0xaeb14d6c;
@@ -53,7 +56,6 @@ export const PATCH_SECTIONS = [
   [".hook_rf_stick_send", 0x05372, 4],
   [".hook_rf_ack", 0x05cae, 4],
   [".hook_rf_imu_tx", 0x0e4d6, 4],
-  [".hook_rf_imu_poll", 0x0e58c, 4],
   [".hook_rf_scan", 0x05794, 4],
   [".hook_peer_uart_init", 0x0d8ee, 4],
   [".hook_peer_uart_wd", 0x067e0, 4],
@@ -87,7 +89,7 @@ export const PATCH_SECTIONS = [
   [".hook_batt_refresh", 0x0e1d0, 4],
   [".dinput_square", 0x0e2d8, 42],
   [".hook_elite_notify", 0x0e460, 4],
-  [".imu_poll_interval", 0x0e5bc, 4],
+  [".imu_poll", 0x0e528, 168],
   [".hook_home_ring_blink_off", 0x0f54a, 12],
   [".hook_home_ring_blink_on", 0x0f566, 16],
   [".hook_home_ring_solid_off", 0x0f5ca, 4],
@@ -120,9 +122,12 @@ export const PATCH_SECTIONS = [
   [".cave_ext", APP_END, TAIL_SIZE],
 ];
 
-export const PATCH_SECTION_MAP = new Map(
-  PATCH_SECTIONS.map(([name, addr, maxLen]) => [name, { addr, maxLen }])
-);
+export const PATCH_SECTION_MAP = new Map([
+  ...PATCH_SECTIONS.map(([name, addr, maxLen]) => [name, { addr, maxLen }]),
+  // Sections of older patches, now part of .imu_poll.
+  [".hook_rf_imu_poll", { addr: 0x0e58c, maxLen: 4 }],
+  [".imu_poll_interval", { addr: 0x0e5bc, maxLen: 4 }],
+]);
 
 const CRC32_TABLE = new Uint32Array(256);
 for (let i = 0; i < 256; i++) {
@@ -563,7 +568,7 @@ export async function applyPatchObject(stock, doc, options = null, homeRing = nu
 }
 
 /**
- * Inspect an installed [0x5000, 0x29000) flash dump against the published dist patch JSONs
+ * Inspect an installed [0x5000, 0x2b000) flash dump against the published dist patch JSONs
  * (switch1 & switch2) to detect the flashed variant, Xbox BLE profile, and Home Ring default.
  * Zero proprietary bytes are needed; optional `stock` verifies exact "Stock GPIO" hook bytes.
  */
