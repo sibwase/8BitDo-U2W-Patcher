@@ -51,6 +51,59 @@ export const HOME_RING_PWM_PERIOD = 10000;
 export const HOME_RING_DEFAULT_DUTY_TICKS = 10000; // 100% (0x27102710)
 export const HOME_RING_DEFAULT_WORD = ((HOME_RING_PWM_PERIOD << 16) | HOME_RING_DEFAULT_DUTY_TICKS) >>> 0;
 
+export const STOCK_ADV_APPEAR_ADDR = 0x1b3fa; // 03 19 c4 03 inside stock BLE adv_data
+export const STOCK_GAP_APPEAR_ADDR = 0x1b44c; // stock_gatt_table[5].pAttrValue (0x2A01, 00 00)
+const APPEAR_GAMEPAD = [0xc4, 0x03];
+const APPEAR_MOUSE = [0xc2, 0x03];
+const SW1_VAL_APPEAR_SIG = [0xc4, 0x03, 0x00, 0x00, 0x11, 0x01, 0x00, 0x02];
+
+function findBytesAt(buf, start, length, pattern) {
+  const hits = [];
+  for (let i = 0; i <= length - pattern.length; i++) {
+    let ok = true;
+    for (let j = 0; j < pattern.length; j++) {
+      if (buf[start + i + j] !== pattern[j]) { ok = false; break; }
+    }
+    if (ok) hits.push(start + i);
+  }
+  return hits;
+}
+
+function applyApple133Hz(buf, caveRanges, sections) {
+  const advOff = STOCK_ADV_APPEAR_ADDR - APP_START;
+  if (buf[advOff - 2] !== 0x03 || buf[advOff - 1] !== 0x19 || buf[advOff] !== 0xc4 || buf[advOff + 1] !== 0x03) {
+    throw new Error(`Unexpected stock adv appearance bytes at 0x${STOCK_ADV_APPEAR_ADDR.toString(16)}`);
+  }
+  buf.set(APPEAR_MOUSE, advOff);
+
+  const gapOff = STOCK_GAP_APPEAR_ADDR - APP_START;
+  if (buf[gapOff] !== 0x00 || buf[gapOff + 1] !== 0x00) {
+    throw new Error(`Unexpected stock GAP appearance bytes at 0x${STOCK_GAP_APPEAR_ADDR.toString(16)}`);
+  }
+  buf.set(APPEAR_MOUSE, gapOff);
+
+  const eliteSecs = sections.filter((s) => s.name === ".cave_elite");
+  if (eliteSecs.length !== 1) throw new Error("apple133hz requires a single .cave_elite section");
+  const eStart = Number(eliteSecs[0].flash_addr) - APP_START;
+  const eLen = eliteSecs[0].data_hex.length >> 1;
+  const eHits = findBytesAt(buf, eStart, eLen, [0x03, 0x19, ...APPEAR_GAMEPAD]);
+  if (eHits.length !== 1) throw new Error(`Expected 1 elite_adv_data appearance in .cave_elite, found ${eHits.length}`);
+  buf.set(APPEAR_MOUSE, eHits[0] + 2);
+
+  for (const r of caveRanges) {
+    if (r.name !== ".cave") continue;
+    const cOff = r.start - APP_START;
+    const adHits = findBytesAt(buf, cOff, r.length, [0x03, 0x19, ...APPEAR_GAMEPAD]);
+    const valHits = findBytesAt(buf, cOff, r.length, SW1_VAL_APPEAR_SIG);
+    if (adHits.length === 0 && valHits.length === 0) continue;
+    if (adHits.length !== 1 || valHits.length !== 1) {
+      throw new Error(`Expected 1 sw1_adv_data and 1 val_appear in .cave, found ${adHits.length} and ${valHits.length}`);
+    }
+    buf.set(APPEAR_MOUSE, adHits[0] + 2);
+    buf.set(APPEAR_MOUSE, valHits[0]);
+  }
+}
+
 export const PATCH_SECTIONS = [
   [".hook_rf_ring_head", 0x052ee, 4],
   [".hook_rf_stick_send", 0x05372, 4],
@@ -469,7 +522,7 @@ function findHomeRingDutyAddr(doc, buf, tail, caveRanges) {
   return matches[0];
 }
 
-export async function applyPatchObject(stock, doc, options = null, homeRing = null) {
+export async function applyPatchObject(stock, doc, options = null, homeRing = null, apple133hz = false) {
   if (doc.format !== "u2w-telink-patch-v1") {
     throw new Error(`Unsupported patch format: ${String(doc.format)}`);
   }
@@ -526,44 +579,42 @@ export async function applyPatchObject(stock, doc, options = null, homeRing = nu
     }
   }
 
-  if (homeRing === null || homeRing === undefined) {
+  if ((homeRing === null || homeRing === undefined) && !apple133hz) {
     return { image: patched, tail };
   }
 
-  const hr = parseHomeRingOption(homeRing);
-  const secNames = new Set(sections.map((s) => s.name));
-  for (const req of HOME_RING_HOOK_SECTIONS) {
-    if (!secNames.has(req)) {
-      throw new Error("Patch file does not include Home Ring PWM hooks");
+  let skipNames = new Set();
+  let hr = { mode: "pwm", ticks: HOME_RING_DEFAULT_DUTY_TICKS };
+  if (homeRing !== null && homeRing !== undefined) {
+    hr = parseHomeRingOption(homeRing);
+    const secNames = new Set(sections.map((s) => s.name));
+    for (const req of HOME_RING_HOOK_SECTIONS) {
+      if (!secNames.has(req)) {
+        throw new Error("Patch file does not include Home Ring PWM hooks");
+      }
+    }
+    if (hr.mode === "stock") {
+      skipNames = HOME_RING_HOOK_SECTIONS;
     }
   }
 
-  if (hr.mode === "stock") {
-    const res = applySections(stock, sections, HOME_RING_HOOK_SECTIONS);
-    return {
-      image: validateAndFixImage(res.buf, stock, { fixSums: true }),
-      tail: res.tail,
-    };
+  const res = applySections(stock, sections, skipNames);
+  if (apple133hz) {
+    applyApple133Hz(res.buf, res.caveRanges, sections);
   }
-
-  if (hr.ticks === HOME_RING_DEFAULT_DUTY_TICKS) {
-    return { image: patched, tail };
+  if (hr.mode === "pwm" && hr.ticks !== HOME_RING_DEFAULT_DUTY_TICKS) {
+    const loc = findHomeRingDutyAddr(doc, res.buf, res.tail, res.caveRanges);
+    const newWord = new Uint8Array(4);
+    writeU32LE(newWord, 0, ((HOME_RING_PWM_PERIOD << 16) | hr.ticks) >>> 0);
+    if (loc.secName === ".cave_ext") {
+      res.tail.set(newWord, loc.addr - APP_END);
+    } else {
+      res.buf.set(newWord, loc.addr - APP_START);
+    }
   }
-
-  const loc = findHomeRingDutyAddr(doc, buf, tail, caveRanges);
-  const newWord = new Uint8Array(4);
-  writeU32LE(newWord, 0, ((HOME_RING_PWM_PERIOD << 16) | hr.ticks) >>> 0);
-  if (loc.secName === ".cave_ext") {
-    const outTail = new Uint8Array(tail);
-    outTail.set(newWord, loc.addr - APP_END);
-    return { image: patched, tail: outTail };
-  }
-
-  const outApp = new Uint8Array(patched);
-  outApp.set(newWord, loc.addr - APP_START);
   return {
-    image: validateAndFixImage(outApp, stock, { fixSums: true }),
-    tail,
+    image: validateAndFixImage(res.buf, stock, { fixSums: true }),
+    tail: res.tail,
   };
 }
 
@@ -600,6 +651,8 @@ export function detectInstalledConfig(appAndTail, distDocs, stock = null) {
     let hooksStock = 0;
     let hooksTotal = 0;
     let extLen = 0;
+    let apple133hz = false;
+    let sw1Apple133 = null;
 
     for (const sec of allSecs) {
       const expected = hexToBytes(sec.data_hex);
@@ -625,12 +678,51 @@ export function detectInstalledConfig(appAndTail, distDocs, stock = null) {
         continue;
       }
 
-      if (dutyAddr !== null && (sec.name === ".cave" || sec.name === ".cave_ext")) {
+      if (sec.name === ".cave_elite") {
+        const eliteOff = Number(sec.flash_addr);
+        const adHit = findBytesAt(expected, 0, expected.length, [0x03, 0x19, ...APPEAR_GAMEPAD]);
+        if (adHit.length === 1) {
+          const p = adHit[0] + 2;
+          const isMouse = actual[p] === 0xc2 && actual[p + 1] === 0x03;
+          const isPad = actual[p] === 0xc4 && actual[p + 1] === 0x03;
+          if (!isMouse && !isPad) return null;
+          if (!bytesEqual(actual.subarray(0, p), expected.subarray(0, p))) return null;
+          if (!bytesEqual(actual.subarray(p + 2), expected.subarray(p + 2))) return null;
+          apple133hz = isMouse;
+          void eliteOff;
+          continue;
+        }
+      }
+
+      if ((dutyAddr !== null || sec.name === ".cave") && (sec.name === ".cave" || sec.name === ".cave_ext")) {
         const base = Number(sec.flash_addr);
-        if (base <= dutyAddr && dutyAddr + 4 <= base + expected.length) {
-          const rel = dutyAddr - base;
-          if (!bytesEqual(actual.subarray(0, rel), expected.subarray(0, rel))) return null;
-          if (!bytesEqual(actual.subarray(rel + 4), expected.subarray(rel + 4))) return null;
+        const skipRel = [];
+        if (dutyAddr !== null && base <= dutyAddr && dutyAddr + 4 <= base + expected.length) {
+          skipRel.push([dutyAddr - base, 4]);
+        }
+        if (sec.name === ".cave") {
+          const adHit = findBytesAt(expected, 0, expected.length, [0x03, 0x19, ...APPEAR_GAMEPAD]);
+          const valHit = findBytesAt(expected, 0, expected.length, SW1_VAL_APPEAR_SIG);
+          if (adHit.length === 1 && valHit.length === 1) {
+            const pAd = adHit[0] + 2;
+            const pVal = valHit[0];
+            const adMouse = actual[pAd] === 0xc2 && actual[pAd + 1] === 0x03;
+            const valMouse = actual[pVal] === 0xc2 && actual[pVal + 1] === 0x03;
+            const adPad = actual[pAd] === 0xc4 && actual[pAd + 1] === 0x03;
+            const valPad = actual[pVal] === 0xc4 && actual[pVal + 1] === 0x03;
+            if (adMouse && valMouse) sw1Apple133 = true;
+            else if (adPad && valPad) sw1Apple133 = false;
+            else return null;
+            skipRel.push([pAd, 2], [pVal, 2]);
+          }
+        }
+        if (skipRel.length > 0) {
+          let ok = true;
+          for (let i = 0; i < expected.length; i++) {
+            if (skipRel.some(([s, l]) => i >= s && i < s + l)) continue;
+            if (actual[i] !== expected[i]) { ok = false; break; }
+          }
+          if (!ok) return null;
           continue;
         }
       }
@@ -644,13 +736,23 @@ export function detectInstalledConfig(appAndTail, distDocs, stock = null) {
       return null;
     }
 
+    if (sw1Apple133 !== null && sw1Apple133 !== apple133hz) return null;
+    const stockAdv = readRegion(STOCK_ADV_APPEAR_ADDR, 2);
+    const stockGap = readRegion(STOCK_GAP_APPEAR_ADDR, 2);
+    if (stockAdv && stockGap) {
+      const stockMouse = stockAdv[0] === 0xc2 && stockAdv[1] === 0x03 && stockGap[0] === 0xc2 && stockGap[1] === 0x03;
+      const stockPad = stockAdv[0] === 0xc4 && stockAdv[1] === 0x03 && stockGap[0] === 0x00 && stockGap[1] === 0x00;
+      if (apple133hz && !stockMouse) return null;
+      if (!apple133hz && !stockPad) return null;
+    }
+
     if (!hasHookPatch) {
-      return { homeRingMode: "stock", homeRingPct: null, homeRingLabel: "Stock GPIO" };
+      return { homeRingMode: "stock", homeRingPct: null, homeRingLabel: "Stock GPIO", apple133hz };
     }
     if (hooksPatched === hooksTotal) {
       const duty = dutyAddr !== null ? readDuty(dutyAddr) : null;
       if (!duty) return null;
-      return { homeRingMode: "pwm", homeRingPct: duty.pct, homeRingLabel: `${duty.label} PWM` };
+      return { homeRingMode: "pwm", homeRingPct: duty.pct, homeRingLabel: `${duty.label} PWM`, apple133hz };
     }
     if (hooksStock === hooksTotal) {
       return {
@@ -658,6 +760,7 @@ export function detectInstalledConfig(appAndTail, distDocs, stock = null) {
         homeRingPct: null,
         homeRingLabel: stock ? "Stock GPIO" : "Stock GPIO (likely)",
         unverifiedStockHooks: !stock,
+        apple133hz,
       };
     }
     return null;
@@ -799,7 +902,13 @@ export function detectInstalledConfig(appAndTail, distDocs, stock = null) {
     }
   }
 
-  return { kind: "older", variant, xbox, homeRingMode, homeRingPct, homeRingLabel };
+  const stockAdv = readRegion(STOCK_ADV_APPEAR_ADDR, 2);
+  const stockGap = readRegion(STOCK_GAP_APPEAR_ADDR, 2);
+  const apple133hz = Boolean(
+    stockAdv && stockAdv[0] === 0xc2 && stockAdv[1] === 0x03 &&
+    stockGap && stockGap[0] === 0xc2 && stockGap[1] === 0x03
+  );
+  return { kind: "older", variant, xbox, homeRingMode, homeRingPct, homeRingLabel, apple133hz };
 }
 
 export class DeviceStatusError extends Error {

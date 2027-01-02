@@ -163,6 +163,7 @@ const state = {
   variant: "switch2",
   xbox: "series",
   homeRing: "100",
+  apple133hz: false,
   activeBackup: null,
   patchCache: new Map(),
   logs: [],
@@ -360,6 +361,8 @@ function syncReviewState() {
     b.disabled = off;
   });
   $("opt-ring-slider").disabled = off;
+  const appleEl = $("opt-apple-133hz");
+  if (appleEl) appleEl.disabled = off;
   const revCard = $("review-card");
   if (revCard) revCard.classList.toggle("is-inactive", lock);
   $("opt-recover").disabled = off;
@@ -911,6 +914,11 @@ function preselectFromInstalled(cfg) {
     syncRangeFill(optEl);
     setToggleGroup("#opt-ring-presets button", "ring", pct);
   }
+  if (typeof cfg.apple133hz === "boolean") {
+    state.apple133hz = cfg.apple133hz;
+    const appleEl = $("opt-apple-133hz");
+    if (appleEl) appleEl.checked = state.apple133hz;
+  }
   updateRingAndReview();
 }
 
@@ -932,10 +940,13 @@ function updateReviewSummary() {
   const curVariant = isCustom && cfg.variant ? formatVariantShort(cfg.variant) : null;
   const curXbox = isCustom && cfg.xbox ? formatXboxShort(cfg.xbox) : null;
   const curHr = isCustom && cfg.homeRingMode !== "unknown" ? cfg.homeRingLabel : null;
+  const curApple = isCustom && typeof cfg.apple133hz === "boolean" ? (cfg.apple133hz ? "133 Hz (0x03C2)" : "Off (0x03C4)") : null;
+  const nextAppleLabel = state.apple133hz ? "133 Hz (0x03C2)" : "Off (0x03C4)";
 
   setOptionDiff("diff-variant", curVariant, nextVariantLabel);
   setOptionDiff("diff-xbox", curXbox, nextXboxLabel);
   setOptionDiff("diff-ring", curHr, nextHrLabel);
+  setOptionDiff("diff-apple", curApple, nextAppleLabel);
 
   const heading = $("changes-heading");
   const empty = $("changes-empty");
@@ -989,6 +1000,9 @@ function updateReviewSummary() {
     } else if (!curHr) {
       items.push({ text: `Home Ring: ${nextHrLabel}` });
     }
+    if (curApple && curApple !== nextAppleLabel) {
+      items.push({ text: `Apple 133 Hz: ${curApple} → ${nextAppleLabel}` });
+    }
     if (cfg.kind === "older") {
       items.push({ text: "Build: update to latest release" });
     }
@@ -1003,6 +1017,7 @@ function updateReviewSummary() {
     items.push({ text: `Switch: ${variantDetail}` });
     items.push({ text: `Xbox: ${xboxLabels[state.xbox] || nextXboxLabel}` });
     items.push({ text: `Home Ring: ${nextHrLabel}` });
+    if (state.apple133hz) items.push({ text: "Apple 133 Hz: On (BLE 0x03C2)" });
   }
 
   ul.innerHTML = "";
@@ -1067,6 +1082,7 @@ function renderDeviceInfo() {
     if (cfg.variant) addChip(chips, formatVariantShort(cfg.variant), cfg.kind === "exact" ? "ok" : "");
     if (cfg.xbox) addChip(chips, formatXboxShort(cfg.xbox), cfg.kind === "exact" ? "ok" : "");
     if (cfg.homeRingLabel) addChip(chips, `Ring: ${cfg.homeRingLabel}`, cfg.kind === "exact" ? "ok" : "");
+    if (cfg.apple133hz) addChip(chips, "Apple 133 Hz", "ok");
     if (cfg.kind === "exact") addChip(chips, "Latest build", "ok");
     else if (cfg.kind === "older") addChip(chips, "Older build", "warn");
   } else {
@@ -1084,6 +1100,9 @@ function renderDeviceInfo() {
     rows.push(["Detected Variant", cfg.variant ? formatVariantShort(cfg.variant) : "Unknown"]);
     rows.push(["Detected Xbox Profile", cfg.xbox ? formatXboxShort(cfg.xbox) : "Unknown"]);
     rows.push(["Detected Home Ring", cfg.homeRingLabel]);
+    if (typeof cfg.apple133hz === "boolean") {
+      rows.push(["Apple 133 Hz (0x03C2)", cfg.apple133hz ? "Enabled" : "Disabled (0x03C4)"]);
+    }
     rows.push(["Build Match", cfg.kind === "exact" ? "Matches latest dist" : "Older / custom build"]);
   }
   kv.innerHTML = "";
@@ -1219,7 +1238,7 @@ async function runPlan(isRestore, execute) {
     tail = new Uint8Array(0);
   } else {
     const doc = await fetchPatch(variant);
-    const res = await applyPatchObject(stock, doc, { xbox }, homeRing);
+    const res = await applyPatchObject(stock, doc, { xbox }, homeRing, state.apple133hz);
     target = res.image;
     tail = res.tail;
   }
@@ -1269,7 +1288,13 @@ async function runPlan(isRestore, execute) {
     `This will erase, program, and verify ${planned.length} flash sector(s). Header sector 0x5000 is written last.`,
     isRestore
       ? ["Stock v1.10", `${planned.length} sector(s)`]
-      : [variant, `xbox=${xbox}`, `home-ring=${parseHomeRingOption(homeRing).label}`, `${planned.length} sector(s)`],
+      : [
+        variant,
+        `xbox=${xbox}`,
+        `home-ring=${parseHomeRingOption(homeRing).label}`,
+        ...(state.apple133hz ? ["apple-133hz"] : []),
+        `${planned.length} sector(s)`,
+      ],
     isRestore ? "Restore Stock" : forceReflash ? "Install Anyway" : "Write Firmware"
   );
   if (!ok) {
@@ -2540,6 +2565,14 @@ function setupOptions() {
     };
   });
 
+  const appleEl = $("opt-apple-133hz");
+  if (appleEl) {
+    appleEl.checked = state.apple133hz;
+    appleEl.onchange = () => {
+      state.apple133hz = Boolean(appleEl.checked);
+      updateReviewSummary();
+    };
+  }
   const tuneSlider = $("tune-ring-slider");
   syncRangeFill(tuneSlider);
   const setRingPreview = (pct) => {
@@ -2643,7 +2676,7 @@ function setupDialogsAndButtons() {
       `UserAgent: ${navigator.userAgent}`,
       `WebHID supported: ${"hid" in navigator}`,
       `Detected mode: ${state.gpMode || "none"}`,
-      `Options: variant=${state.variant} xbox=${state.xbox} home-ring=${state.homeRing}`,
+      `Options: variant=${state.variant} xbox=${state.xbox} home-ring=${state.homeRing} apple-133hz=${state.apple133hz}`,
       state.deviceInfo
         ? `BootDevice: PID=0x${state.deviceInfo.pid.toString(16)} bootSha=${state.deviceInfo.bootSha} metaOk=${state.deviceInfo.metaOk} appSha=${state.deviceInfo.curSha} hasTail=${state.deviceInfo.hasTail}`
         : "BootDevice: not connected",
@@ -2781,11 +2814,12 @@ function setupDialogsAndButtons() {
   $("download-patched-btn").onclick = () => runJob(async () => {
     const stock = await resolveStockBase();
     const doc = await fetchPatch(state.variant);
-    const { image, tail } = await applyPatchObject(stock, doc, { xbox: state.xbox }, state.homeRing);
+    const { image, tail } = await applyPatchObject(stock, doc, { xbox: state.xbox }, state.homeRing, state.apple133hz);
     const hrTag = parseHomeRingOption(state.homeRing).label.replace("%", "pct");
-    downloadBytes(`u2w-1.10-${state.variant}-${state.xbox}-hr${hrTag}.image.bin`, image);
+    const hzTag = state.apple133hz ? "-133hz" : "";
+    downloadBytes(`u2w-1.10-${state.variant}-${state.xbox}-hr${hrTag}${hzTag}.image.bin`, image);
     if (tail.length > 0) {
-      downloadBytes(`u2w-1.10-${state.variant}-${state.xbox}-hr${hrTag}.tail.bin`, tail);
+      downloadBytes(`u2w-1.10-${state.variant}-${state.xbox}-hr${hrTag}${hzTag}.tail.bin`, tail);
     }
     log(`Downloaded patched ${state.variant} image (${await sha256Hex(image)})`);
     setStatus("Patched image downloaded", "ok", null);

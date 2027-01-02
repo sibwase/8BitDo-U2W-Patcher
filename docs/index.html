@@ -170,6 +170,22 @@
                 </span>
               </small>
             </div>
+
+            <div class="opt-group">
+              <div class="row-between">
+                <label class="opt-label" for="opt-apple-133hz">Apple BLE 133 Hz</label>
+                <span class="opt-diff" id="diff-apple" hidden></span>
+              </div>
+              <label class="check-row" for="opt-apple-133hz">
+                <input type="checkbox" id="opt-apple-133hz">
+                <span>Use Mouse appearance (<code>0x03C2</code>) for 7.5 ms polling on macOS/iOS
+                  <span class="info-tip tip-right" tabindex="0" aria-label="About Apple 133 Hz option">
+                    <span class="info-trigger qmark">?</span>
+                    <span class="info-popover" role="tooltip">Applies to <b>Switch 1 Pro</b>, <b>Stock 8BitDo</b>, and <b>Xbox BLE</b> so Apple devices negotiate 7.5 ms (133.3 Hz) instead of 15 ms (66.7 Hz). Shows a mouse icon and hides the macOS connect battery banner. Switch 2 Pro is unaffected (keeps native 5 ms / 200 Hz). Forget and re-pair after toggling</span>
+                  </span>
+                </span>
+              </label>
+            </div>
           </div>
         </section>
 
@@ -511,12 +527,13 @@
           <h4>Firmware Options</h4>
           <ul>
             <li><b>Switch 2 Pro</b> — native Pro Controller 2 over BLE and wired USB (<code>057e:2069</code>), with 333 Hz IMU polling and USB-gated LTK confirmation.</li>
-            <li><b>Switch 1 Pro</b> — Pro Controller over BLE and wired USB (<code>057e:2009</code>) for macOS, Linux, PC, and Switch 1. Omits optional Manufacturer Name (<code>0x2A29</code>) for faster reconnects (GAP name <b>Pro Controller</b> unchanged) and exposes a unique MAC-based SPI serial so macOS Game Controllers avoids duplicates.</li>
+            <li><b>Switch 1 Pro</b> — Pro Controller over BLE and wired USB (<code>057e:2009</code>) for macOS, Linux, PC, and Switch 1. Includes Manufacturer Name (<code>0x2A29</code> = <b>Nintendo</b>), GAP name <b>Pro Controller</b>, and a unique MAC-based SPI serial so macOS Game Controllers avoids duplicates.</li>
             <li><b>Unified (NS1 + NS2)</b> — single firmware containing Switch 2 Pro, Switch 1 Pro, Stock 8BitDo, and Xbox. BLE slots: <b>A</b> = Switch 2, <b>B</b> = Stock, <b>X</b> = Xbox, <b>Y</b> = Switch 1. Wired USB: hold <b>A</b> (Switch 2), <b>B</b> (D-Input 1000 Hz), <b>X</b> (XInput), or <b>Y</b> (Switch 1).</li>
             <li><b>Xbox Series X|S</b> (<code>045e:0b13</code>) — broadest XInput compatibility.</li>
             <li><b>Xbox Elite 2</b> (<code>045e:0b22</code>) — Windows XInput with Steam paddle support.</li>
             <li><b>Xbox Elite 2 Legacy</b> (<code>045e:0b05</code>) — paddles on macOS/iOS and Linux Steam.</li>
             <li><b>Home Ring default</b> — compiled PWM brightness (<code>100%</code> default, <code>1%</code> dim, <code>0%</code> off). Choose <b>Stock GPIO</b> to omit Home Ring hooks completely. Can be overridden live in <b>Tuning</b> unless Stock GPIO is used.</li>
+            <li><b>Apple BLE 133 Hz</b> — optional Mouse appearance (<code>0x03C2</code>) for Switch 1 Pro, Stock 8BitDo, and Xbox BLE so macOS/iOS negotiate 7.5 ms (133.3 Hz) instead of 15 ms (66.7 Hz). Shows a mouse icon in Bluetooth settings and hides the connect battery banner. Forget and re-pair after toggling.</li>
           </ul>
           <p>The flasher automatically detects the installed variant, Xbox profile, Home Ring default, and whether a newer build is available when connected in bootloader mode.</p>
         </section>
