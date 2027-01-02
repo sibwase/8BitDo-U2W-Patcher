@@ -127,11 +127,11 @@ PEER_EXT_CODE int s2_peer_imu_needed_eval(int non_ble, int usb_active, uint8_t u
         if (usb_mode == USB_MODE_DINPUT) return 1;          /* Wired D-Input with rear switch on BT */
         if (usb_mode == USB_MODE_SWITCH) return imu_enabled != 0u; /* Wired Switch 1 with rear switch on BT */
     }
-    if (stock_bt >= S2_BT_ELITE_LATCH) {
+    if (stock_bt >= S2_BT_ELITE_LATCH && stock_bt < S2_BT_SW1_LATCH) {
         return map_len == 113u;                             /* elite-legacy (0b05) carries raw IMU bytes 22..33 */
     }
-    if (stock_bt == 0u) {
-        return imu_enabled != 0u;                           /* Switch 1 BLE: poll only while subcmd 0x40 enabled IMU */
+    if (stock_bt == 0u || stock_bt >= S2_BT_SW1_LATCH) {
+        return imu_enabled != 0u;                           /* Switch 1/2 BLE: poll only while host enabled motion */
     }
     return 1;                                               /* Stock 8BitDo BLE: Steam Input uses gyro */
 }
@@ -140,13 +140,22 @@ PEER_EXT_CODE static int peer_imu_needed(void) {
 #ifdef HOST_TEST
     return peer_host_imu_needed;
 #else
+#if defined(UNIFIED_MODE)
+    uint8_t motion_on = (USB_ACTIVE_REG && USB_MODE_REG == USB_MODE_SWITCH) || (!USB_ACTIVE_REG && S2_STOCK_BT == 0u)
+        ? (uint8_t)((S2_PSTATE->enabled_features & S2_FEATURE_MOTION) != 0u)
+        : SW1_STATE->imu_enabled;
+#elif defined(SW1_MODE)
+    uint8_t motion_on = SW1_STATE->imu_enabled;
+#else
+    uint8_t motion_on = (uint8_t)((S2_PSTATE->enabled_features & S2_FEATURE_MOTION) != 0u);
+#endif
     return s2_peer_imu_needed_eval(
         stock_is_non_ble() != 0u,
         USB_ACTIVE_REG != 0u,
         USB_MODE_REG,
         S2_STOCK_BT,
         *(const volatile uint8_t *)0x0001b92cu,
-        S2_STATE->imu_enabled);
+        motion_on);
 #endif
 }
 

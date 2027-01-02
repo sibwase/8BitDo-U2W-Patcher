@@ -211,9 +211,9 @@ def main() -> int:
     )
     parser.add_argument(
         "--variant",
-        choices=("switch2", "switch1"),
+        choices=("switch2", "switch1", "unified"),
         default="switch2",
-        help="BLE console mode variant to build (default: switch2; switch1 builds Switch 1 Pro BLE HOGP for macOS/PC/Linux)",
+        help="BLE console mode variant to build (default: switch2; switch1: Switch 1 Pro; unified: both NS1+NS2)",
     )
     parser.add_argument("--bond-diagnostics", action="store_true")
     parser.add_argument("--xbox-series", action="store_true",
@@ -228,14 +228,17 @@ def main() -> int:
         help="write a redistribution-safe JSON patch (original TC32 bytes only)",
     )
     args = parser.parse_args()
-    if args.variant == "switch1" and args.bond_diagnostics:
+    if args.variant != "switch2" and args.bond_diagnostics:
         parser.error("--bond-diagnostics is only supported with --variant switch2")
     build = (
-        BUILD / "switch1"
-        if args.variant == "switch1"
+        BUILD / args.variant
+        if args.variant != "switch2"
         else (BUILD / "bond-diagnostics" if args.bond_diagnostics else BUILD)
     )
-    defines = ["-DSW1_MODE"] if args.variant == "switch1" else (["-DS2_BOND_DIAGNOSTICS"] if args.bond_diagnostics else [])
+    defines = (
+        ["-DUNIFIED_MODE"] if args.variant == "unified"
+        else (["-DSW1_MODE"] if args.variant == "switch1" else (["-DS2_BOND_DIAGNOSTICS"] if args.bond_diagnostics else []))
+    )
     if args.usb_trace:
         defines.append("-DS2_USB_TRACE")
     if args.xbox_modern:
@@ -266,8 +269,8 @@ def main() -> int:
     )
     if args.variant == "switch1":
         sections = [s for s in sections if s[0] not in wired_pro2_secs and s[0] != ".cave_tail"]
-    else:  # Pro Controller 2 descriptors have no string indices; keep switch2 byte-identical (cave full)
-        sections = [s for s in sections if s[0] not in {".hook_usb_str_mfr", ".hook_usb_str_product"} | sw1_rf_secs]
+    elif args.variant == "switch2":  # Pro Controller 2 descriptors have no string indices
+        sections = [s for s in sections if s[0] not in {".hook_usb_str_mfr", ".hook_usb_str_product"}]
     if not args.xbox_series:  # only the Series map is longer than the stock ATT length
         sections = [s for s in sections if s[0] != ".elite_map_len"]
     tc32_bin = find_tc32_bin()
@@ -280,9 +283,13 @@ def main() -> int:
     readelf = str(tc32_bin / "tc32-elf-readelf")
 
     sources = (
-        ("csa2.c", "s2_cfg.c", "sw1_gatt.c", "sw1_proto.c", "elite.c", "rf_combo.c", "peer_uart.c")
-        if args.variant == "switch1"
-        else ("csa2.c", "s2_cfg.c", "s2_gatt.c", "s2_proto.c", "elite.c")
+        ("csa2.c", "s2_cfg.c", "s2_gatt.c", "s2_proto.c", "sw1_gatt.c", "sw1_proto.c", "elite.c", "rf_combo.c", "peer_uart.c")
+        if args.variant == "unified"
+        else (
+            ("csa2.c", "s2_cfg.c", "sw1_gatt.c", "sw1_proto.c", "elite.c", "rf_combo.c", "peer_uart.c")
+            if args.variant == "switch1"
+            else ("csa2.c", "s2_cfg.c", "s2_gatt.c", "s2_proto.c", "elite.c", "rf_combo.c", "peer_uart.c")
+        )
     )
     objs: list[str] = []
     for src in sources:
@@ -310,12 +317,12 @@ def main() -> int:
     # Wired RAM below the Elite block: switch2 S2_USB (32 B, +128 B trace) incl. the 8 B
     # wired-mode state at its tail; switch1 reserves 12 B for S2_WM + rumble/U2T state (0x847f54..5f).
     usb_reserve = 0 if args.bond_diagnostics else (
-        (160 if args.usb_trace else 32) if args.variant == "switch2" else 12)
+        (160 if args.usb_trace else 32) if args.variant != "switch1" else 12)
     ld_cmd += ["--defsym", f"wired_usb_ram_reserve={usb_reserve}"]
-    ld_cmd += ["--defsym", f"ble_event_ram_reserve={4 if args.variant == 'switch2' else 0}"]
-    ld_cmd += ["--defsym", f"rf_combo_ram_reserve={24 if args.variant == 'switch1' else 0}"]
-    ld_cmd += ["--defsym", f"peer_uart_ram_reserve={8 if args.variant == 'switch1' else 0}"]
-    ld_cmd += ["--defsym", f"s2_offset_ram_reserve={80 if args.variant == 'switch2' else 0}"]
+    ld_cmd += ["--defsym", "ble_event_ram_reserve=4"]
+    ld_cmd += ["--defsym", f"rf_combo_ram_reserve={0 if args.bond_diagnostics else 24}"]
+    ld_cmd += ["--defsym", f"peer_uart_ram_reserve={0 if args.bond_diagnostics else 8}"]
+    ld_cmd += ["--defsym", f"s2_offset_ram_reserve={80 if args.variant != 'switch1' else 0}"]
     # Series HID map RAM buffer (198 B, rounded) below the wired state; the stack starts below it.
     ld_cmd += ["--defsym", f"elite_hidmap_reserve={220 if args.xbox_modern else 200 if args.xbox_series else 0}"]
     for name, addr in STOCK_SYMS.items():

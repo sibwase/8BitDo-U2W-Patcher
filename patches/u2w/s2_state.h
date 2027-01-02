@@ -9,7 +9,6 @@
  * The final byte is reserved for the mode latch. The stock GATT values
  * occupy this area when stock Bluetooth is selected.
  */
-#ifdef SW1_MODE
 #define SW1_PENDING_Q_CAP  16u
 #define SW1_PENDING_Q_MASK (SW1_PENDING_Q_CAP - 1u)
 
@@ -46,10 +45,8 @@ typedef struct {
     uint8_t usb_pend81;       /* Wired USB: 0x80 command whose 0x81 reply is awaiting EP4 */
     uint16_t usb_last_tick;   /* Wired USB: (REG_SYSTEM_TICK >> 10) when the host collected the last report */
     sw1_pending_rsp_t pending_q[SW1_PENDING_Q_CAP]; /* Back-to-back subcommand reply FIFO */
-} s2_state_t;
+} sw1_state_t;
 
-#define S2_STATE_BYTES sizeof(s2_state_t)
-#else
 typedef struct {
     uint8_t valid;      /* 0=empty, 2=flash read [rlen, addr(4)], 3=const payload id */
     uint8_t cmd;
@@ -104,8 +101,20 @@ typedef struct {
 #ifdef S2_BOND_DIAGNOSTICS
     uint8_t bond_diagnostics;
 #endif
-} s2_state_t;
+} s2_proto_state_t;
 
+#ifdef UNIFIED_MODE
+typedef union {
+    sw1_state_t sw1;
+    s2_proto_state_t s2;
+} s2_state_t;
+#define S2_STATE_BYTES (offsetof(s2_proto_state_t, pending_q) + sizeof(s2_pending_q_t) > sizeof(sw1_state_t) \
+    ? (offsetof(s2_proto_state_t, pending_q) + sizeof(s2_pending_q_t)) : sizeof(sw1_state_t))
+#elif defined(SW1_MODE)
+typedef sw1_state_t s2_state_t;
+#define S2_STATE_BYTES sizeof(s2_state_t)
+#else
+typedef s2_proto_state_t s2_state_t;
 /* Exclude trailing alignment padding so clearing state leaves the latch alone. */
 #ifdef S2_BOND_DIAGNOSTICS
 #define S2_STATE_BYTES (offsetof(s2_state_t, bond_diagnostics) + 1u)
@@ -117,9 +126,19 @@ typedef char s2_state_fits_in_ram[S2_STATE_BYTES <= 111u ? 1 : -1];
 
 #ifdef HOST_TEST
 extern s2_state_t g_s2_test_state;
-#define S2_STATE (&g_s2_test_state)
+#define S2_STATE_BASE (&g_s2_test_state)
 #else
-#define S2_STATE ((s2_state_t *)0x00845f08u)
+#define S2_STATE_BASE ((s2_state_t *)0x00845f08u)
+#endif
+#define S2_STATE S2_STATE_BASE
+
+#ifdef UNIFIED_MODE
+#define SW1_STATE (&S2_STATE_BASE->sw1)
+#define S2_PSTATE (&S2_STATE_BASE->s2)
+#elif defined(SW1_MODE)
+#define SW1_STATE S2_STATE_BASE
+#else
+#define S2_PSTATE S2_STATE_BASE
 #endif
 
 /* Switch 1 BLE HOGP ATT value handles (used when compiled with -DSW1_MODE) */
@@ -134,15 +153,24 @@ extern s2_state_t g_s2_test_state;
 #define SW1_SIMPLE_BODY_LEN 11u
 
 /* Stock USB persona latch at 0x84651b: 0 = XInput, 1 = wired D-Input (Hold B),
- * 2 = wired Switch 1 Pro Controller (Hold Y, switch1 builds only). */
+ * 2 = wired Switch (Hold A in unified for Pro 2, Hold Y in switch1/switch2),
+ * 3 = wired Switch 1 Pro (Hold Y in unified builds only). */
 #define USB_MODE_DINPUT     1u
 #define USB_MODE_SWITCH     2u
+#define USB_MODE_SW1        3u
 #ifdef HOST_TEST
 extern uint8_t g_sw1_test_usb;
 #define SW1_USB_ACTIVE()    (g_sw1_test_usb != 0u)
+#define S2_USB_ACTIVE()     (g_sw1_test_usb != 0u)
+#elif defined(UNIFIED_MODE)
+#define SW1_USB_ACTIVE()    (*(volatile uint8_t *)0x0084651bu == USB_MODE_SW1 && \
+                             *(volatile uint8_t *)0x00846524u != 0u)
+#define S2_USB_ACTIVE()     (*(volatile uint8_t *)0x0084651bu == USB_MODE_SWITCH && \
+                             *(volatile uint8_t *)0x00846524u != 0u)
 #else
 #define SW1_USB_ACTIVE()    (*(volatile uint8_t *)0x0084651bu == USB_MODE_SWITCH && \
                              *(volatile uint8_t *)0x00846524u != 0u)
+#define S2_USB_ACTIVE()     SW1_USB_ACTIVE()
 #endif
 /* Wired Pro Controller 2 (057e:2069, switch2 builds, Hold Y) transport state. It lives in
  * 32 B reserved below the Elite GAP/HID RAM (stack top lowered by 32 in switch2 links). */
@@ -212,7 +240,6 @@ void s2_usb_bulk_pump(void);
 void s2_handle_command_bytes(uint8_t via_vib_cmd, const uint8_t *data, uint16_t len);
 #define SW1_FLAG_RUMBLE_ACTIVE 0x01u
 #define PROP_INDICATE       0x20u
-#define S2_SLOT_MODE_SW1    S2_SLOT_MODE_S2
 
 /* Exact Switch 2 Pro Controller GATT handles */
 #define S2_H_COMMON_INPUT   0x000au
@@ -248,13 +275,21 @@ typedef struct {
 #define PROP_NOTIFY         0x10u
 
 /* Latched at BLE startup. hooks.s reads the same byte for CONNECT_IND validation.
- * 0 = Switch 2 BLE; 1..4 = Stock 8BitDo BLE slots 0..3; 5..8 = Elite BLE slots 0..3. */
+ * 0 = Switch 2 BLE (or Switch 1 in standalone switch1 builds);
+ * 1..4 = Stock 8BitDo BLE slots 0..3; 5..8 = Elite BLE slots 0..3;
+ * 9..12 = Switch 1 BLE slots 0..3 (unified builds). */
 #define S2_STOCK_BT (*(volatile uint8_t *)0x00845f77u)
-#define S2_BT_ELITE_LATCH     5u   /* >= 5: Stock BLE stack with Elite identity */
+#define S2_BT_ELITE_LATCH     5u   /* 5..8: Stock BLE stack with Elite identity */
+#define S2_BT_SW1_LATCH       9u   /* 9..12: Switch 1 Pro HOGP (unified builds) */
 
 #define S2_SLOT_MODE_S2       0u
 #define S2_SLOT_MODE_STOCK    1u
 #define S2_SLOT_MODE_ELITE    2u
+#ifdef SW1_MODE
+#define S2_SLOT_MODE_SW1      S2_SLOT_MODE_S2
+#else
+#define S2_SLOT_MODE_SW1      3u
+#endif
 /* Default slot modes: Up=Stock(1), Down=Stock(1), Left=Elite(2), Right=Switch 2(0). */
 #define S2_DEFAULT_SLOT_MODES      0x25u
 /* Default last-used slot per mode: S2=Right(3), Stock=Up(0), Elite=Left(2). */
@@ -262,7 +297,11 @@ typedef struct {
 
 static inline uint8_t s2_slot_mode_get(uint8_t slot_modes, uint8_t slot) {
     uint8_t m = (uint8_t)((slot_modes >> ((slot & 3u) * 2u)) & 3u);
+#ifdef UNIFIED_MODE
+    return m;
+#else
     return m > S2_SLOT_MODE_ELITE ? S2_SLOT_MODE_STOCK : m;
+#endif
 }
 
 static inline uint8_t s2_slot_mode_set(uint8_t slot_modes, uint8_t slot, uint8_t mode) {
@@ -391,7 +430,6 @@ int     s2_imu_ble_due(uint32_t phase, uint32_t elapsed, uint32_t period);
 #ifdef HOST_TEST
 int s2_rf_stick_may_queue(uint32_t head, uint32_t tail, const volatile uint8_t *ring);
 #endif
-#if defined(HOST_TEST) || defined(SW1_MODE)
 #define S2_TX_FIFO_SLOT_SIZE 80u  /* 8 * 80 B = 640 B == stock 16 * 40 B @ 0x00844670 */
 #define S2_TX_FIFO_SLOT_NUM  8u
 #define S2_DLE_MIN_OCTETS    27u
@@ -431,6 +469,23 @@ int  s2_rf_imu_tx_hook(uint32_t type, const uint8_t *imu, uint32_t len, uint32_t
 void *s2_rf_ring_head_hook(void);
 void s2_rf_stick_send_hook(const uint8_t *data, uint32_t len);
 void s2_rf_ack_hook(uint32_t up);
+#if defined(SW1_MODE) || defined(UNIFIED_MODE)
+extern const telink_attr_t sw1_gatt_table[0x2c];
+extern const uint8_t sw1_adv_data[29];
+extern const uint8_t sw1_scan_rsp[16];
+extern const uint8_t sw1_usb_dev_desc[18];
+extern const uint8_t sw1_usb_cfg_desc[41];
+extern const uint8_t sw1_usb_report_desc[203];
+void sw1_on_ble_connect(void);
+void sw1_on_ble_disconnect(void);
+void sw1_flush_pending_replies(void);
+void sw1_notify_battery(void);
+int  sw1_send_input_report(void);
+int  sw1_out01_write_cb(void *p);
+int  sw1_out10_write_cb(void *p);
+void sw1_usb_begin(void);
+void sw1_usb_out(const uint8_t *buf, uint32_t len);
+void sw1_usb_poll(void);
 #endif
 uint8_t csa2_select_channel(const uint8_t *chn_map, uint16_t counter, uint16_t chan_id);
 

@@ -43,7 +43,6 @@ uint8_t s2_resolve_phy_update(uint8_t cur_phy, uint8_t central_to_pad, uint8_t p
     return next_rx;
 }
 
-#ifdef SW1_MODE
 /* Matches Telink sub_155f4 (0x1560c..0x1561e): derive safe maxTxOctets from blt_txfifo slot size. */
 uint16_t s2_tx_dle_max_octets(uint32_t tx_slot_size) {
     if (tx_slot_size <= 40u) return S2_DLE_MIN_OCTETS;
@@ -51,7 +50,6 @@ uint16_t s2_tx_dle_max_octets(uint32_t tx_slot_size) {
     if (octets < S2_DLE_MIN_OCTETS) return S2_DLE_MIN_OCTETS;
     return octets > S2_DLE_MAX_OCTETS ? S2_DLE_MAX_OCTETS : (uint16_t)octets;
 }
-#endif
 
 /* Gyro requests over Bluetooth, timed to the reports instead of every 3 ms: one request comes due each time `phase`
  * (16 MHz ticks) passes a multiple of `period`. Called on every main loop pass; `elapsed`: since the last request. */
@@ -283,14 +281,22 @@ int s2_phy_update_cb(void) {
 #define REG_CONN_INTERVAL REG32(0x00844bbcu)   /* 16 MHz ticks */
 #define S2_PACE_LEAD      (188u << 8)          /* 3.0 ms in 16 MHz ticks */
 
-#ifndef SW1_MODE
-extern uint32_t ble_event_ram;
+#define S2_IS_STOCK_OR_ELITE() (S2_STOCK_BT >= 1u && S2_STOCK_BT < S2_BT_SW1_LATCH)
+#ifdef UNIFIED_MODE
+#define S2_IS_SW1_BT()         (S2_STOCK_BT >= S2_BT_SW1_LATCH)
+#define S2_IS_S2_BT()          (S2_STOCK_BT == 0u)
+#elif defined(SW1_MODE)
+#define S2_IS_SW1_BT()         (S2_STOCK_BT == 0u)
+#define S2_IS_S2_BT()          0
+#else
+#define S2_IS_SW1_BT()         0
+#define S2_IS_S2_BT()          (S2_STOCK_BT == 0u)
 #endif
 
+extern uint32_t ble_event_ram;
+
 void s2_pace_cb(void) {
-#ifndef SW1_MODE
     ble_event_ram = REG_SYSTEM_TICK;
-#endif
     REG_REPORT_US = REG_CONN_INTERVAL >> 4;
     REG_REPORT_LAST = REG_SYSTEM_TICK - S2_PACE_LEAD;
 }
@@ -361,7 +367,11 @@ void s2_bt_mac_init_hook(uint8_t mac[6], uint8_t len) {
     stock_fill_bytes(&s2_offset_ram, 0u, sizeof(s2_offset_ram));
 #endif
     static const uint8_t kDpadCols[4] = { 1u, 3u, 2u, 4u }; /* Up, Down, Left, Right */
+#ifdef UNIFIED_MODE
+    static const uint8_t kFaceCols[4] = { 3u, 4u, 1u, 2u }; /* A=S2(0), B=Stock(1), X=Elite(2), Y=SW1(3) */
+#else
     static const uint8_t kFaceCols[3] = { 2u, 4u, 1u };     /* Y=S2(0), B=Stock(1), X=Elite(2) */
+#endif
     uint8_t dpad = 0xffu;
     uint8_t face = 0xffu;
 #ifndef S2_BOND_DIAGNOSTICS
@@ -371,7 +381,7 @@ void s2_bt_mac_init_hook(uint8_t mac[6], uint8_t len) {
 #endif
     {
         dpad = s2_scan_cols(kDpadCols, 4u, 0x01u);
-        face = s2_scan_cols(kFaceCols, 3u, 0x02u);
+        face = s2_scan_cols(kFaceCols, sizeof(kFaceCols), 0x02u);
     }
 
     s2_bt_boot_t prev, boot;
@@ -393,7 +403,12 @@ void s2_bt_mac_init_hook(uint8_t mac[6], uint8_t len) {
     }
 #endif
     s2_derive_slot_mac(mac, boot.slot, boot.mac_gen);
-#ifdef SW1_MODE
+#ifdef UNIFIED_MODE
+    /* Distinct BLE address bit for Switch 1 HOGP slots (matches standalone switch1 build). */
+    if (boot.mode == S2_SLOT_MODE_SW1) {
+        mac[1] ^= 0x08u;
+    }
+#elif defined(SW1_MODE)
     /* Distinct BLE address bit for Switch 1 HOGP slots so reflashing between
      * switch1 and switch2 never reuses stale GATT caches, while Stock/Elite keep theirs. */
     if (boot.mode == S2_SLOT_MODE_S2) {
@@ -403,63 +418,44 @@ void s2_bt_mac_init_hook(uint8_t mac[6], uint8_t len) {
 #ifndef S2_BOND_DIAGNOSTICS
     s2_apply_persisted_tuning(&boot);
 #endif
+#ifdef UNIFIED_MODE
+    S2_STOCK_BT = boot.mode == S2_SLOT_MODE_ELITE ? (uint8_t)(S2_BT_ELITE_LATCH + boot.slot)
+                : (boot.mode == S2_SLOT_MODE_STOCK ? (uint8_t)(1u + boot.slot)
+                : (boot.mode == S2_SLOT_MODE_SW1   ? (uint8_t)(S2_BT_SW1_LATCH + boot.slot) : 0u));
+#else
     S2_STOCK_BT = boot.mode == S2_SLOT_MODE_ELITE ? (uint8_t)(S2_BT_ELITE_LATCH + boot.slot)
                 : (boot.mode == S2_SLOT_MODE_STOCK ? (uint8_t)(1u + boot.slot) : 0u);
+#endif
 }
 
-#ifdef SW1_MODE
 /* Repartition stock blt_txfifo (0x008448f0) in-place from 16x40 B to 8x80 B on the exact
- * same 640 B buffer @ 0x00844670 (0 extra RAM, 16-byte aligned). All TX push/pop sites read
- * size (+0, u32) and num (+4, u16) dynamically, enabling single-packet TX DLE up to 68 B
- * (Switch 1 0x30 = 55 B, Elite Legacy = 45 B, Stock = 40 B). RX stays 27 B. */
-static void s2_tx_dle_init(void) {
-    uint16_t max_tx = s2_tx_dle_max_octets(S2_TX_FIFO_SLOT_SIZE);
+ * same 640 B buffer @ 0x00844670 (0 extra RAM, 16-byte aligned). Single-packet TX DLE is
+ * 70 B for Switch 2 (63 + 4 L2CAP + 3 ATT) and 68 B for Switch 1 / Stock / Elite. RX stays 27 B. */
+#define S2_LL_REPORT_OCTETS 70u
+static void s2_tx_dle_init(uint16_t max_tx) {
     REG32(0x008448f0u) = S2_TX_FIFO_SLOT_SIZE; /* blt_txfifo.size = 80 */
     REG16(0x008448f4u) = S2_TX_FIFO_SLOT_NUM;  /* blt_txfifo.num  = 8  */
     REG8(0x008448f6u)  = 0u;                   /* blt_txfifo.wptr = 0  */
     REG8(0x008448f7u)  = 0u;                   /* blt_txfifo.rptr = 0  */
 
-    /* Telink LL Data Length struct (0x008449f0 == 0x008449d4 + 0x1c).
-     * Setting connInitialMaxTxOctets > 27 triggers stock 0x168ee/0x174aa to send
-     * LL_LENGTH_REQ(0x14), 0x1710e handles peer REQ/RSP, and 0x16f36 falls back to
-     * 27/27 on LL_UNKNOWN_RSP from legacy BT 4.0/4.1 centrals. */
     REG16(0x008449f0u) = S2_DLE_MIN_OCTETS;    /* connEffectiveMaxRxOctets = 27 */
     REG16(0x008449f2u) = S2_DLE_MIN_OCTETS;    /* connEffectiveMaxTxOctets = 27 */
     REG16(0x008449f4u) = S2_DLE_MIN_OCTETS;    /* connMaxRxOctets          = 27 */
-    REG16(0x008449f6u) = max_tx;               /* connMaxTxOctets          = 68 */
+    REG16(0x008449f6u) = max_tx;               /* connMaxTxOctets          = 68 or 70 */
     REG16(0x008449fcu) = S2_DLE_MIN_OCTETS;    /* supportedMaxRxOctets     = 27 */
-    REG16(0x008449feu) = max_tx;               /* supportedMaxTxOctets     = 68 */
-    REG8(0x00844a00u)  = (uint8_t)max_tx;      /* connInitialMaxTxOctets   = 68 */
+    REG16(0x008449feu) = max_tx;               /* supportedMaxTxOctets     = 68 or 70 */
+    REG8(0x00844a00u)  = (uint8_t)max_tx;      /* connInitialMaxTxOctets   = 68 or 70 */
     REG8(0x00844a01u)  = 0u;                   /* ll_length_state          = 0  */
     REG8(0x00844a02u)  = 0u;                   /* ll_len_upd_flag          = 0  */
     REG8(0x00844a03u)  = 0u;                   /* ll_len_upd_flag2         = 0  */
 }
-#else
-/* Switch 2 Pro reports are 70 B (63 + 4 L2CAP + 3 ATT), which exceeds stock's 27 B DLE and
- * splits every report across 3 connection events (~50 reports/s). Repartition the same 640 B
- * blt_txfifo @ 0x00844670 as 8x80 B (4 DMA + 2 LL + 70 payload + 4 MIC = 80 B, matching
- * upstream 353b826) and keep RX at 27 B. Runs right after stock_ll_init_slave(). */
-#define S2_LL_REPORT_OCTETS 70u
-static void s2_long_packets(void) {
-    volatile uint8_t *f = (volatile uint8_t *)0x008448f0u;
-    *(volatile uint32_t *)f = 80u;
-    *(volatile uint16_t *)(f + 4u) = 8u;
-    volatile uint8_t *l = f + 0x10eu;                      /* 0x008449fe */
-    *(volatile uint16_t *)l = S2_LL_REPORT_OCTETS;
-    l[2u] = S2_LL_REPORT_OCTETS;                           /* 0x00844a00 */
-}
-#endif
 
 __attribute__((section(".cave.init")))
 void ble_init_hook(void) {
     stock_ll_init_slave();
-#ifdef SW1_MODE
-    s2_tx_dle_init();
+    s2_tx_dle_init(S2_IS_S2_BT() ? S2_LL_REPORT_OCTETS : s2_tx_dle_max_octets(S2_TX_FIFO_SLOT_SIZE));
     s2_rf_combo_init();     /* 2.4G loop runs briefly when the mode switch is flipped, before reboot */
-#else
-    s2_long_packets();
-#endif
-    if (S2_STOCK_BT) {
+    if (S2_IS_STOCK_OR_ELITE()) {
         REG_PHY_SWITCH_CB = (uint32_t)&s2_pace_cb;
         return;
     }
@@ -472,13 +468,18 @@ void ble_init_hook(void) {
 #else
     stock_fill_bytes(S2_STATE, 0u, S2_STATE_BYTES);
 #endif
-#ifdef SW1_MODE
-    S2_STATE->input_mode = 0x3fu;
-    S2_STATE->vib_enabled = 1u;
-    S2_STATE->proto_mode = 0x01u;
-    S2_STATE->last_bat_pct = 0xffu;
-#else
-    s2_bond_load();
+#if defined(SW1_MODE) || defined(UNIFIED_MODE)
+    if (S2_IS_SW1_BT()) {
+        SW1_STATE->input_mode = 0x3fu;
+        SW1_STATE->vib_enabled = 1u;
+        SW1_STATE->proto_mode = 0x01u;
+        SW1_STATE->last_bat_pct = 0xffu;
+    }
+#endif
+#if !defined(SW1_MODE)
+    if (S2_IS_S2_BT()) {
+        s2_bond_load();
+    }
 #endif
     REG_CSA2_EN = 1u;
     REG_LL_FEAT_LO |= LL_FEAT_CSA2_BIT | LL_FEAT_2M_PHY | LL_FEAT_CONN_PRM;
@@ -493,15 +494,20 @@ void ble_init_hook(void) {
 
 /* Hooked at 0xd59a (replaces `tjl 0xd75c`) */
 void s2_gatt_init_hook(void) {
-    if (S2_STOCK_BT) {
+    if (S2_IS_STOCK_OR_ELITE()) {
         elite_entry_gatt_init();
         stock_gatt_init();
         return;
     }
-#ifdef SW1_MODE
-    stock_att_set_table(sw1_gatt_table);
-    REG_ATT_RX_MTU = 158u;
-#else
+#if defined(SW1_MODE) || defined(UNIFIED_MODE)
+    if (S2_IS_SW1_BT()) {
+        stock_att_set_table(sw1_gatt_table);
+        REG_ATT_RX_MTU = 158u;
+        REG_ATT_DISC_HOLD = 0u;
+        return;
+    }
+#endif
+#if !defined(SW1_MODE)
     stock_att_set_table(s2_gatt_table);
     REG_ATT_RX_MTU = 512u;       /* Switch 2 requires ATT_EXCHANGE_MTU_RSP == 512 (effective MTU clamped to 158 in l2cap_rx_tap) */
 #endif
@@ -510,73 +516,80 @@ void s2_gatt_init_hook(void) {
 
 /* Hooked at 0xd5aa (replaces `tjl 0x19fc8`) */
 int s2_smp_init_hook(void) {
-#ifdef SW1_MODE
-    if (S2_STOCK_BT) {
+    if (S2_IS_STOCK_OR_ELITE()) {
         REG_SMP_FLASH_ADDR = kSmpSlotAddr[(S2_STOCK_BT - 1u) & 3u];
         return stock_smp_init();
     }
-    s2_bt_boot_t boot;
-    s2_cfg_load_bt(&boot);
-    REG_SMP_FLASH_ADDR = kSmpSlotAddr[boot.slot & 3u];
-    int r = stock_smp_init();
-    *(volatile uint32_t *)0x00844a30u = (uint32_t)&s2_l2cap_rx_tap;
-    return r;
+#if defined(SW1_MODE) || defined(UNIFIED_MODE)
+    if (S2_IS_SW1_BT()) {
+#ifdef UNIFIED_MODE
+        REG_SMP_FLASH_ADDR = kSmpSlotAddr[(S2_STOCK_BT - S2_BT_SW1_LATCH) & 3u];
 #else
-    if (S2_STOCK_BT) {
-        REG_SMP_FLASH_ADDR = kSmpSlotAddr[(S2_STOCK_BT - 1u) & 3u];
+        s2_bt_boot_t boot;
+        s2_cfg_load_bt(&boot);
+        REG_SMP_FLASH_ADDR = kSmpSlotAddr[boot.slot & 3u];
+#endif
+        int r = stock_smp_init();
+        *(volatile uint32_t *)0x00844a30u = (uint32_t)&s2_l2cap_rx_tap;
+        return r;
     }
+#endif
     int r = stock_smp_init();
-    if (S2_STOCK_BT) return r;
+#if !defined(SW1_MODE)
     REG_SMP_SEC_REQ0 = 0u;       /* Suppress SMP Security Request (0x0b) on connect */
     REG_SMP_SEC_REQ1 = 0u;
     stock_ll_reg_ltk_cb((void *)&s2_ltk_req_cb);
     /* Bound Telink's negotiated ATT MTU after processing the request. */
     *(volatile uint32_t *)0x00844a30u = (uint32_t)&s2_l2cap_rx_tap;
-    return r;
 #endif
+    return r;
 }
 
 /* Hooked at 0xd5b2 (replaces `tjl 0x158b4`) */
 void s2_adv_data_hook(const uint8_t *orig_p, uint8_t orig_len) {
-    if (S2_STOCK_BT >= S2_BT_ELITE_LATCH) {
+    if (S2_STOCK_BT >= S2_BT_ELITE_LATCH && S2_STOCK_BT < S2_BT_SW1_LATCH) {
         stock_ll_set_adv_data(elite_adv_data, sizeof(elite_adv_data));
         return;
     }
-    if (S2_STOCK_BT) {
+    if (S2_IS_STOCK_OR_ELITE()) {
         stock_ll_set_adv_data(orig_p, orig_len);
         return;
     }
-#ifdef SW1_MODE
-    stock_ll_set_adv_data(sw1_adv_data, sizeof(sw1_adv_data));
-#else
+#if defined(SW1_MODE) || defined(UNIFIED_MODE)
+    if (S2_IS_SW1_BT()) {
+        stock_ll_set_adv_data(sw1_adv_data, sizeof(sw1_adv_data));
+        return;
+    }
+#endif
+#if !defined(SW1_MODE)
     s2_startup_advertising((uint16_t)(REG_SYSTEM_TICK >> 16), REG_PAIR_MODE == 1u);
 #endif
 }
 
 /* Hooked at 0xd5ba (replaces `tjl 0x15938`) */
 void s2_scan_rsp_hook(const uint8_t *orig_p, uint8_t orig_len) {
-    if (S2_STOCK_BT >= S2_BT_ELITE_LATCH) {
+    if (S2_STOCK_BT >= S2_BT_ELITE_LATCH && S2_STOCK_BT < S2_BT_SW1_LATCH) {
         stock_ll_set_scan_rsp(elite_scan_rsp, (uint8_t)(elite_scan_rsp[0] + 1u));
         return;
     }
-    if (S2_STOCK_BT) {
+    if (S2_IS_STOCK_OR_ELITE()) {
         stock_ll_set_scan_rsp(orig_p, orig_len);
         return;
     }
-#ifdef SW1_MODE
-    stock_ll_set_scan_rsp(sw1_scan_rsp, sizeof(sw1_scan_rsp));
-#else
+#if defined(SW1_MODE) || defined(UNIFIED_MODE)
+    if (S2_IS_SW1_BT()) {
+        stock_ll_set_scan_rsp(sw1_scan_rsp, sizeof(sw1_scan_rsp));
+        return;
+    }
+#endif
+#if !defined(SW1_MODE)
     stock_ll_set_scan_rsp(s2_scan_rsp, 16u);
 #endif
 }
 
-/* Hooked at 0xd5be (replaces `tjl 0x1a018`): return 0 -> always use ADV_IND */
+/* Hooked at 0xd5be (replaces `tjl 0x1a018`): return 0 -> always use ADV_IND for Switch 2 */
 int s2_bond_count_hook(void) {
-#ifdef SW1_MODE
-    return stock_bond_count();
-#else
-    return S2_STOCK_BT ? stock_bond_count() : 0;
-#endif
+    return S2_IS_S2_BT() ? 0 : stock_bond_count();
 }
 
 /* Hooked at 0xd632 (replaces `tjl 0x15768` at end of cold BLE startup):
@@ -590,23 +603,30 @@ int s2_adv_enable_hook(int en) {
 
 /* Hooked at 0xd48a (replaces `tjl 0x187f0` in connect cb) */
 int s2_connect_mtu_hook(uint16_t conn_h, uint16_t mtu) {
-    if (S2_STOCK_BT) return stock_gatt_exchange_mtu(conn_h, mtu);
-#ifdef SW1_MODE
-    sw1_on_ble_connect();
-    return stock_gatt_exchange_mtu(conn_h, 158u);
-#else
+    if (S2_IS_STOCK_OR_ELITE()) return stock_gatt_exchange_mtu(conn_h, mtu);
+#if defined(SW1_MODE) || defined(UNIFIED_MODE)
+    if (S2_IS_SW1_BT()) {
+        sw1_on_ble_connect();
+        return stock_gatt_exchange_mtu(conn_h, 158u);
+    }
+#endif
+#if !defined(SW1_MODE)
     s2_on_ble_connect();
+#endif
     /* Let Switch 2 initiate ATT_EXCHANGE_MTU_REQ */
     return 0;
-#endif
 }
 
 /* Hooked at 0xd4ea (replaces `tjl 0x10e94` in disconnect cb) */
 int s2_disconnect_hook(void) {
-    if (!S2_STOCK_BT) {
-#ifdef SW1_MODE
-        sw1_on_ble_disconnect();
-#else
+    if (!S2_IS_STOCK_OR_ELITE()) {
+#if defined(SW1_MODE) || defined(UNIFIED_MODE)
+        if (S2_IS_SW1_BT()) {
+            sw1_on_ble_disconnect();
+            return stock_disconn_check();
+        }
+#endif
+#if !defined(SW1_MODE)
         s2_on_ble_disconnect((uint16_t)(REG_SYSTEM_TICK >> 16), REG_PAIR_MODE == 1u);
 #endif
     }
@@ -615,17 +635,13 @@ int s2_disconnect_hook(void) {
 
 /* Hooked at 0xd496 (connection parameter update). */
 int s2_conn_param_hook(uint16_t min, uint16_t max, uint16_t latency, uint16_t timeout) {
-#ifdef SW1_MODE
-    return stock_conn_param_update(min, max, latency, timeout);
-#else
-    return S2_STOCK_BT ? stock_conn_param_update(min, max, latency, timeout) : 0;
-#endif
+    return S2_IS_S2_BT() ? 0 : stock_conn_param_update(min, max, latency, timeout);
 }
 
 void s2_batt_notify_hook(void) {
-    if (S2_STOCK_BT) stock_batt_notify();
-#ifdef SW1_MODE
-    else sw1_notify_battery();
+    if (S2_IS_STOCK_OR_ELITE()) stock_batt_notify();
+#if defined(SW1_MODE) || defined(UNIFIED_MODE)
+    else if (S2_IS_SW1_BT()) sw1_notify_battery();
 #endif
 }
 
@@ -639,9 +655,9 @@ uint8_t s2_refresh_stock_battery_level(void) {
 
 int s2_input_report_hook(void) {
 #if !defined(SW1_MODE) && !defined(S2_BOND_DIAGNOSTICS)
-    if (SW1_USB_ACTIVE()) return 0; /* wired Pro 2: Report 0x09 is paced by s2_usb_poll */
+    if (S2_USB_ACTIVE()) return 0; /* wired Pro 2: Report 0x09 is paced by s2_usb_poll */
 #endif
-    if (S2_STOCK_BT) {
+    if (S2_IS_STOCK_OR_ELITE()) {
         /* Cap LL TX FIFO backlog (> 1 pending) without blocking the 1 unACKed
          * in-flight packet awaiting host NESN ACK on the next BLE event. */
 #ifndef S2_BOND_DIAGNOSTICS
@@ -651,17 +667,20 @@ int s2_input_report_hook(void) {
 #endif
         return stock_input_report();
     }
-#ifdef SW1_MODE
-    return sw1_send_input_report();
-#else
+#if defined(SW1_MODE) || defined(UNIFIED_MODE)
+    if (S2_IS_SW1_BT()) return sw1_send_input_report();
+#endif
+#if !defined(SW1_MODE)
     return s2_send_input_report();
+#else
+    return 0;
 #endif
 }
 
 /* Stock pairing can start while already advertising, without redoing BLE init. */
 void s2_start_pairing_hook(void) {
-#ifndef SW1_MODE
-    if (!S2_STOCK_BT) s2_pairing_advertising((uint16_t)(REG_SYSTEM_TICK >> 16));
+#if !defined(SW1_MODE)
+    if (S2_IS_S2_BT()) s2_pairing_advertising((uint16_t)(REG_SYSTEM_TICK >> 16));
 #endif
     stock_start_pairing();
 }
@@ -669,18 +688,22 @@ void s2_start_pairing_hook(void) {
 /* Called after the Telink BLE stack has run for this iteration. */
 void s2_ble_app_loop_hook(void) {
     stock_ble_app_loop();
-#ifdef SW1_MODE
-    if (!S2_STOCK_BT && S2_STATE->q_count > 0u) {
-        sw1_flush_pending_replies();
+#if defined(SW1_MODE) || defined(UNIFIED_MODE)
+    if (S2_IS_SW1_BT()) {
+        if (SW1_STATE->q_count > 0u) {
+            sw1_flush_pending_replies();
+        }
+        return;
     }
-#else
-    if (S2_STOCK_BT) {
+#endif
+#if !defined(SW1_MODE)
+    if (!S2_IS_S2_BT()) {
         return;
     }
     uint8_t connected = (REG_LL_STATE & 2u) || REG_APP_CONNECTED;
 #ifndef S2_BOND_DIAGNOSTICS
-    if ((S2_STATE->flags & (S2_FLAG_WAKE_ACTIVE | S2_FLAG_ADV_PENDING | S2_FLAG_PAIRING_OPEN)) ||
-        (S2_STATE->have_ltk & S2_BOND_READY))
+    if ((S2_PSTATE->flags & (S2_FLAG_WAKE_ACTIVE | S2_FLAG_ADV_PENDING | S2_FLAG_PAIRING_OPEN)) ||
+        (S2_PSTATE->have_ltk & S2_BOND_READY))
 #endif
     {
         /* The stock LL_START_ENC_RSP handler sets encryption state to 5. */
@@ -695,9 +718,8 @@ void s2_ble_app_loop_hook(void) {
 
 /* Hooked at 0xd9ec (replaces `tjl 0xff94` for 2.4G / USB startup). */
 void s2_24g_init_hook(void) {
-#ifdef SW1_MODE
     s2_rf_combo_init();
-#else
+#ifndef SW1_MODE
     stock_fill_bytes(&s2_offset_ram, 0u, sizeof(s2_offset_ram));
 #endif
     stock_24g_init();
@@ -730,7 +752,6 @@ void s2_24g_init_hook(void) {
  * Ring state: head=0x8461d4, tail=0x8461d0, slots=0x847034. Returning 0 takes stock's own
  * queue-full path at 0x06c4, which retries with the latest stick/button state. */
 int s2_rf_stick_tx_hook(uint32_t type, const void *buf, uint32_t len, uint32_t arg) {
-#ifdef SW1_MODE
     extern rf_combo_state_t rf_combo_ram;
     /* With combined packets IMU data needs no room of its own: let a second stick packet wait. */
     if (!(rf_combo_ram.cap && REG32(0x008461d4u) - REG32(0x008461d0u) < RF_STICK_QUEUE_LIMIT + 1u) &&
@@ -738,12 +759,6 @@ int s2_rf_stick_tx_hook(uint32_t type, const void *buf, uint32_t len, uint32_t a
                                (const volatile uint8_t *)0x00847034u)) {
         return 0;
     }
-#else
-    if (!s2_rf_stick_may_queue(REG32(0x008461d4u), REG32(0x008461d0u),
-                               (const volatile uint8_t *)0x00847034u)) {
-        return 0;
-    }
-#endif
     return stock_rf_24g_tx(type, buf, len, arg);
 }
 
@@ -752,27 +767,26 @@ int s2_rf_stick_tx_hook(uint32_t type, const void *buf, uint32_t len, uint32_t a
  * Hold B while plugging in USB (cold boot or hot-plug) to enumerate as 34-byte
  * D-Input + 6-axis gyro + rumble; latch clears automatically on USB detach. */
 
-#ifdef SW1_MODE
-#define S2_WIRED_BEGIN() sw1_usb_begin()
-#else
-#define S2_WIRED_BEGIN() s2_usb_begin()
-#endif
 #define S2_WM_TICK()     ((uint16_t)(REG_SYSTEM_TICK >> 10))   /* 15625 Hz, wraps after 4.19 s */
 
-#ifdef SW1_MODE
 static void s2_usb_ep_bufs(void);
-#endif
 
 static void s2_wired_set_mode(uint8_t mode) {
-    if (mode == USB_MODE_SWITCH) S2_WIRED_BEGIN();
-    USB_REGS[3] = mode;
-#ifdef SW1_MODE
-    s2_usb_ep_bufs();   /* hot-plug: stock USB init only runs at boot, so restore the right layout */
+#if defined(UNIFIED_MODE)
+    if (mode == USB_MODE_SWITCH) s2_usb_begin();
+    else if (mode == USB_MODE_SW1) sw1_usb_begin();
+#elif defined(SW1_MODE)
+    if (mode == USB_MODE_SWITCH) sw1_usb_begin();
+#else
+    if (mode == USB_MODE_SWITCH) s2_usb_begin();
 #endif
+    USB_REGS[3] = mode;
+    s2_usb_ep_bufs();   /* hot-plug: stock USB init only runs at boot, so restore the right layout */
 }
 
 /* Wired mode choice, once per USB attach (issue #8):
- *   Hold B = D-Input, Hold Y = Switch (Switch 1 Pro / Pro Controller 2), Hold X = XInput;
+ *   unified: Hold B = D-Input (1), A = Switch 2 (2), Y = Switch 1 (3), X = XInput (0)
+ *   single:  Hold B = D-Input (1), Y = Switch (2), X = XInput (0);
  *   a held choice is saved (record byte 41) and used for later plain plug-ins.
  * With XInput saved, probe XInput for 1 s, then re-enumerate as Switch for
  * 3 s, until the host talks back (any EP5 OUT / Pro 2 vendor request), up to 10 switches. */
@@ -786,6 +800,24 @@ static void s2_usb_check_vbus(void) {
         return;
     }
     if (w->state || USB_REGS[1] || USB_REGS[3]) return;
+#ifdef UNIFIED_MODE
+    static const uint8_t kWiredCols[4] = { 4u, 3u, 2u, 1u }; /* B=DInput(1), A=S2(2), Y=SW1(3), X=XInput(0) */
+    uint8_t sel = s2_scan_cols(kWiredCols, 4u, 0x02u);
+    uint8_t mode;
+    w->state = 1u;
+    w->tries = 0u;
+    w->confirmed = 0u;
+    w->t0 = S2_WM_TICK();
+    if (sel < 4u) {
+        mode = sel == 3u ? 0u : (uint8_t)(sel + 1u);  /* B 1, A 2, Y 3, X 0 */
+        w->save = (uint8_t)(0x80u | mode);
+    } else {
+        s2_bt_boot_t b;
+        s2_cfg_load_bt(&b);
+        mode = b.wired;
+        if (mode == 0u) w->state = 2u;                  /* probe XInput <-> Switch 2 */
+    }
+#else
     static const uint8_t kWiredCols[3] = { 4u, 2u, 1u }; /* B > Y > X */
     uint8_t sel = s2_scan_cols(kWiredCols, 3u, 0x02u);
     uint8_t mode;
@@ -802,6 +834,7 @@ static void s2_usb_check_vbus(void) {
         mode = b.wired > USB_MODE_SWITCH ? 0u : b.wired;
         if (mode == 0u) w->state = 2u;                  /* probe XInput <-> Switch */
     }
+#endif
     s2_wired_set_mode(mode);
 }
 
@@ -813,8 +846,8 @@ static void s2_usb_ep_bufs(void) {
     REG8(0x0080012cu) = mode ? 0x00u : 0x50u;
     REG8(0x0080012du) = mode ? 0x40u : 0x70u;
 #else
-    if (USB_REGS[3] == USB_MODE_DINPUT) {
-        /* Give EP4 IN (34 B D-Input + 64 B vendor 0x02 reply) and EP5 OUT (0x81) 64 B each. */
+    if (USB_REGS[3] == USB_MODE_DINPUT || USB_REGS[3] == USB_MODE_SW1) {
+        /* Give EP4 IN (34 B D-Input / 64 B Switch 1) and EP5 OUT 64 B each. */
         REG8(0x0080012cu) = 0x00u;
         REG8(0x0080012du) = 0x40u;
         return;
@@ -888,21 +921,17 @@ int s2_usb_vbus_hook(int update) {
     return stock_usb_vbus_poll(update);
 }
 
-#ifdef SW1_MODE
 #define IMU_EXT_CODE __attribute__((noinline, section(".cave.ext.text")))
-#else
-#define IMU_EXT_CODE __attribute__((noinline, section(".cave.ext.text")))
-#endif
 
 #define IMU_CB_STORE   0x0000e4b5u     /* stock reply callbacks: store it at 0x846d04 */
 #define IMU_CB_RF      0x0000e4cdu     /* send it to the dongle */
 
-#ifndef SW1_MODE
 /* How long before a report over Bluetooth its last gyro request is made (see upstream --imu-log). */
 #define IMU_LEAD_S2     32000u         /* 2.0 ms */
 #define IMU_LEAD_SINGLE 44000u         /* 2.75 ms */
 #define IMU_PERIOD_S2   40000u         /* 2.5 ms: all intervals of a Switch 2 (5, 7.5, 15 ms) are a multiple */
 
+#ifndef SW1_MODE
 /* Reply in the Switch 2 modes: store it, then add it to the rotation. */
 IMU_EXT_CODE static void s2_imu_motion_reply(const uint8_t *data, uint32_t len) {
     ((void (*)(const uint8_t *, uint32_t))IMU_CB_STORE)(data, len);
@@ -914,33 +943,46 @@ IMU_EXT_CODE static void s2_imu_motion_reply(const uint8_t *data, uint32_t len) 
 /* Is it time to ask the peer MCU for IMU data? Returns the reply callback, or 0. Not in modes without gyro
  * data: stock asks in every Bluetooth mode, and in wired XInput with the rear switch on BT. Keep polling for
  * elite-legacy (045e:0b05, map len 113) which transmits live 6-axis IMU in bytes 23..34.
- * switch1 stays on its 7.5 ms (133.3 Hz) BLE cadence; switch2 aligns BLE requests to connection events. */
+ * All BLE modes align IMU requests to connection events via s2_imu_ble_due(). */
 IMU_EXT_CODE static uint32_t s2_imu_poll_due(uint32_t elapsed) {
     uint8_t wired = USB_REGS[12], persona = USB_REGS[3];
     if (wired && persona) {                                     /* D-Input or Switch, either switch position */
-#ifdef SW1_MODE
         if (persona == USB_MODE_DINPUT) return s2_imu_poll_400_due(elapsed) ? IMU_CB_STORE : 0u;
-        return (S2_STATE->imu_enabled && elapsed > 120000u) ? IMU_CB_STORE : 0u; /* 7.5 ms / 133.3 Hz */
+#if defined(UNIFIED_MODE)
+        if (persona == USB_MODE_SW1) {
+            return (SW1_STATE->imu_enabled && elapsed > 120000u) ? IMU_CB_STORE : 0u; /* 7.5 ms / 133.3 Hz */
+        }
+        return elapsed > 48000u ? IMU_CB_MOTION : 0u;           /* wired Pro 2: 3 ms = 333 Hz */
+#elif defined(SW1_MODE)
+        return (SW1_STATE->imu_enabled && elapsed > 120000u) ? IMU_CB_STORE : 0u; /* 7.5 ms / 133.3 Hz */
 #else
-        if (persona == USB_MODE_DINPUT) return elapsed > 48000u ? IMU_CB_STORE : 0u;
         return elapsed > 48000u ? IMU_CB_MOTION : 0u;           /* 3 ms = 333 Hz */
 #endif
     } else if (stock_is_non_ble()) {
         if (wired || (uint8_t)(REG_24G_MODE - 1u) > 1u) return 0u; /* XInput */
-#ifdef SW1_MODE
         return s2_rf_imu_poll_due(elapsed) ? IMU_CB_RF : 0u;
-#else
-        return elapsed > 48000u ? IMU_CB_RF : 0u;
-#endif
     } else {
         if (!REG_APP_CONNECTED) return 0u;                      /* also wired XInput */
         uint8_t latch = S2_STOCK_BT;
-        if (latch >= S2_BT_ELITE_LATCH && *(const volatile uint8_t *)0x0001b92cu != 113u) return 0u;
-#ifdef SW1_MODE
-        if (!latch && !(S2_STATE->input_mode == 0x30u && S2_STATE->imu_enabled)) return 0u;
-        return elapsed > 120000u ? IMU_CB_STORE : 0u;           /* keep NS1 at 7.5 ms / 133.3 Hz */
+        if (latch >= S2_BT_ELITE_LATCH && latch < S2_BT_SW1_LATCH &&
+            *(const volatile uint8_t *)0x0001b92cu != 113u) return 0u;
+#if defined(UNIFIED_MODE)
+        if (latch >= S2_BT_SW1_LATCH) {
+            if (!(SW1_STATE->input_mode == 0x30u && SW1_STATE->imu_enabled)) return 0u;
+            return s2_imu_ble_due(REG_SYSTEM_TICK - ble_event_ram + S2_PACE_LEAD + IMU_LEAD_SINGLE,
+                                  elapsed, REG_CONN_INTERVAL) ? IMU_CB_STORE : 0u;
+        }
+        if (!latch && !(S2_PSTATE->enabled_features & S2_FEATURE_MOTION)) return 0u;
+        uint32_t cb = latch ? IMU_CB_STORE : IMU_CB_MOTION;
+        uint32_t period = latch ? REG_CONN_INTERVAL : IMU_PERIOD_S2;
+        uint32_t lead = period == IMU_PERIOD_S2 ? IMU_LEAD_S2 : IMU_LEAD_SINGLE;
+        return s2_imu_ble_due(REG_SYSTEM_TICK - ble_event_ram + S2_PACE_LEAD + lead, elapsed, period) ? cb : 0u;
+#elif defined(SW1_MODE)
+        if (!latch && !(SW1_STATE->input_mode == 0x30u && SW1_STATE->imu_enabled)) return 0u;
+        return s2_imu_ble_due(REG_SYSTEM_TICK - ble_event_ram + S2_PACE_LEAD + IMU_LEAD_SINGLE,
+                              elapsed, REG_CONN_INTERVAL) ? IMU_CB_STORE : 0u;
 #else
-        if (!latch && !(S2_STATE->enabled_features & S2_FEATURE_MOTION)) return 0u;
+        if (!latch && !(S2_PSTATE->enabled_features & S2_FEATURE_MOTION)) return 0u;
         uint32_t cb = latch ? IMU_CB_STORE : IMU_CB_MOTION;
         uint32_t period = latch ? REG_CONN_INTERVAL : IMU_PERIOD_S2;
         uint32_t lead = period == IMU_PERIOD_S2 ? IMU_LEAD_S2 : IMU_LEAD_SINGLE;
@@ -959,7 +1001,10 @@ __attribute__((section(".imu_poll.entry"))) void s2_imu_poll(void) {
     if (REG8(0x00845f84u) == 1u) stock_uart_request(0x17u, 0, 0u, (const void *)cb, 0u);
 }
 
-#ifdef SW1_MODE
+#if defined(UNIFIED_MODE)
+#define S2_TUNE_CODE __attribute__((section(".cave.ext.text"), noinline))
+#define S2_TUNE_VARIANT 3u
+#elif defined(SW1_MODE)
 #define S2_TUNE_CODE
 #define S2_TUNE_VARIANT 1u
 #else
@@ -976,7 +1021,15 @@ S2_TUNE_CODE static int u2t_try_send_reply(void);
 void s2_usb_poll_hook(void) {
     if (!USB_REGS[3]) {
         stock_usb_poll();
-#ifdef SW1_MODE
+#if defined(UNIFIED_MODE)
+    } else if (USB_REGS[3] == USB_MODE_SW1) {
+        s2_usb_ep_bufs();
+        sw1_usb_poll();
+    } else if (USB_REGS[3] == USB_MODE_SWITCH) {
+        s2_usb_ep_bufs();
+        s2_usb_bulk_pump();
+        s2_usb_poll();
+#elif defined(SW1_MODE)
     } else if (USB_REGS[3] == USB_MODE_SWITCH) {
         s2_usb_ep_bufs();
         sw1_usb_poll();
@@ -1124,7 +1177,19 @@ void s2_usb_out_hook(const uint8_t *buf, uint32_t len) {
         s2_tune_handle(buf, len);
         return;
     }
-#ifdef SW1_MODE
+#if defined(UNIFIED_MODE)
+    if (USB_REGS[3] == USB_MODE_SW1) {
+        sw1_usb_out(buf, len);
+        return;
+    }
+    if (USB_REGS[3] == USB_MODE_SWITCH) {
+#ifndef S2_USB_TRACE
+        if (len >= 2u && buf[0] == 0x02u) s2_usb_rumble(buf, (uint16_t)len);
+#endif
+        return;
+    }
+    stock_usb_out(buf, len);
+#elif defined(SW1_MODE)
     if (USB_REGS[3] == USB_MODE_SWITCH) {
         sw1_usb_out(buf, len);
         return;
@@ -1281,11 +1346,61 @@ const uint8_t wired_dinput_desc[145] = {
     0xa4,0xb4, 0xa4,0xb4,
     0xc0,
 };
-#ifdef SW1_MODE
 /* EP4 IN bInterval (ms) in the stock D-Input configuration descriptor, at 0x1be3d: stock 4 = 250 Hz. */
 __attribute__((section(".wired_dinput_rate"), used, aligned(1)))
 const uint8_t wired_dinput_rate = 1u;
-#endif
+
+#ifdef UNIFIED_MODE
+extern const uint8_t kSw1UsbMfr[38];
+extern const uint8_t kSw1UsbProduct[30];
+extern const uint8_t *stock_usb_dev_desc(uint16_t *len);
+extern const uint8_t *stock_usb_cfg_desc(uint16_t *len);
+extern const uint8_t *stock_usb_hid_desc(uint16_t *len);
+extern const uint8_t *stock_usb_report_desc(uint16_t *len, uint8_t iface);
+extern const uint8_t *stock_usb_str_mfr(uint16_t *len);
+extern const uint8_t *stock_usb_str_product(uint16_t *len);
+
+enum {
+    U_DESC_CFG = 0, U_DESC_DEV, U_DESC_MFR, U_DESC_PRODUCT, U_DESC_HID, U_DESC_REPORT,
+};
+
+/* Unified GET_DESCRIPTOR hook in .cave.usbdesc (reachable by 11-bit `tj` from all 6 stubs). */
+__attribute__((section(".cave.usbdesc"), noinline, used))
+const uint8_t *wired_usb_desc_hook(uint16_t *len, uint32_t iface, uint32_t idx) {
+    uint8_t mode = USB_REGS[3];
+    if (mode == USB_MODE_SW1) {
+        static const struct { const uint8_t *d; uint8_t n; } kSw1[6] = {
+            { sw1_usb_cfg_desc, 41u }, { sw1_usb_dev_desc, 18u },
+            { kSw1UsbMfr, 38u }, { kSw1UsbProduct, 30u },
+            { &sw1_usb_cfg_desc[18], 9u }, { sw1_usb_report_desc, 203u },
+        };
+        if (idx == U_DESC_REPORT) {
+            *(volatile uint8_t *)0x00846519u = 2u;
+            *(volatile uint8_t *)0x0084651au = 2u;
+        }
+        *len = kSw1[idx].n;
+        return kSw1[idx].d;
+    }
+    if (mode == USB_MODE_SWITCH && idx != U_DESC_MFR && idx != U_DESC_PRODUCT) {
+        if (idx == U_DESC_REPORT) {
+            *(volatile uint8_t *)0x00846519u = 2u;
+            *(volatile uint8_t *)0x0084651au = 2u;
+            *len = S2_USB_DESC_REPORT_LEN;
+            return s2_usb_report_desc;
+        }
+        if (idx == U_DESC_CFG) { *len = S2_USB_DESC_CFG_LEN; return s2_usb_cfg_desc; }
+        if (idx == U_DESC_DEV) { *len = 18u; return s2_usb_dev_desc; }
+        *len = 9u;
+        return &s2_usb_cfg_desc[26];
+    }
+    if (idx == U_DESC_CFG)     return stock_usb_cfg_desc(len);
+    if (idx == U_DESC_DEV)     return stock_usb_dev_desc(len);
+    if (idx == U_DESC_MFR)     return stock_usb_str_mfr(len);
+    if (idx == U_DESC_PRODUCT) return stock_usb_str_product(len);
+    if (idx == U_DESC_HID)     return stock_usb_hid_desc(len);
+    return stock_usb_report_desc(len, (uint8_t)iface);
+}
+#endif /* UNIFIED_MODE */
 #endif /* !S2_BOND_DIAGNOSTICS */
 
 #ifdef S2_BOND_DIAGNOSTICS

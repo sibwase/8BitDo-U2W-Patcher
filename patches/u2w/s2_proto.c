@@ -10,6 +10,11 @@
 #include <stdint.h>
 #include "s2_state.h"
 
+#ifdef UNIFIED_MODE
+#undef S2_STATE
+#define S2_STATE S2_PSTATE
+#endif
+
 #ifdef HOST_TEST
 #include <string.h>
 #define record_copy(dst, src, len) memcpy((dst), (src), (len))
@@ -81,11 +86,11 @@ extern int  s2_usb_bulk_send(const uint8_t *p, uint8_t len);
 #define CALL_USB_BULK_SEND(p, l)      s2_usb_bulk_send((p), (l))
 #endif
 
-/* Wired Pro Controller 2 (latch 2 in switch2 builds); never in the bond-diagnostics build. */
+/* Wired Pro Controller 2 (latch 2 in switch2/unified builds); never in the bond-diagnostics build. */
 #ifdef S2_BOND_DIAGNOSTICS
 #define S2_USB_ON() 0
 #else
-#define S2_USB_ON() SW1_USB_ACTIVE()
+#define S2_USB_ON() S2_USB_ACTIVE()
 #endif
 
 /* =========================================================================
@@ -375,7 +380,7 @@ static void s2_set_pending(
     uint8_t kind, uint8_t via_vib_cmd, uint8_t cmd, uint8_t transport,
     uint8_t sub, const uint8_t *data, uint8_t len
 ) {
-    s2_state_t *s = S2_STATE;
+    s2_proto_state_t *s = S2_STATE;
     s->pending_rsp_valid = kind;
     if (via_vib_cmd) s->flags |= S2_FLAG_PENDING_VIB;
     else s->flags &= (uint8_t)~S2_FLAG_PENDING_VIB;
@@ -387,7 +392,7 @@ static void s2_set_pending(
 }
 
 static void s2_flush_pending_response(void) {
-    s2_state_t *s = S2_STATE;
+    s2_proto_state_t *s = S2_STATE;
     if (s->pending_rsp_valid == 0u) {
         return;
     }
@@ -423,7 +428,7 @@ static void s2_send_reply(
     const uint8_t *data,
     uint8_t len
 ) {
-    s2_state_t *s = S2_STATE;
+    s2_proto_state_t *s = S2_STATE;
     if (s->pending_rsp_valid != 0u) {
         s2_flush_pending_response();
         if (s->pending_rsp_valid != 0u) {
@@ -466,7 +471,7 @@ static void s2_handle_pairing(
     const uint8_t *payload,
     uint16_t len
 ) {
-    s2_state_t *s = S2_STATE;
+    s2_proto_state_t *s = S2_STATE;
     /* Replacing an existing console bond over BLE requires an active Pair-button window.
      * Wired (USB transport) pairing is always accepted, like a real Pro Controller 2. */
     if ((s->have_ltk & S2_BOND_VALID) && (s->flags & S2_FLAG_PAIRING_OPEN) == 0u &&
@@ -628,7 +633,7 @@ static void s2_handle_vibration_cmd(uint8_t sub, const uint8_t *payload, uint16_
 }
 
 void s2_handle_command_bytes(uint8_t via_vib_cmd, const uint8_t *data, uint16_t len) {
-    s2_state_t *s = S2_STATE;
+    s2_proto_state_t *s = S2_STATE;
 
     if (via_vib_cmd) {
         if (len < S2_RUMBLE_REPORT_SIZE + 8u) {
@@ -740,7 +745,7 @@ int s2_vib_write_cb(void *p) {
 int s2_ltk_req_cb(uint16_t conn_handle, uint8_t *rand, uint16_t ediv) {
     (void)rand;
     (void)ediv;
-    s2_state_t *s = S2_STATE;
+    s2_proto_state_t *s = S2_STATE;
 #ifdef S2_BOND_DIAGNOSTICS
     s->bond_diagnostics |= 0x04u;  /* Link layer requested an LTK. */
 #endif
@@ -753,7 +758,7 @@ int s2_ltk_req_cb(uint16_t conn_handle, uint8_t *rand, uint16_t ediv) {
 }
 
 void s2_on_ble_connect(void) {
-    s2_state_t *s = S2_STATE;
+    s2_proto_state_t *s = S2_STATE;
 #ifndef HOST_TEST
     s2_phy_reset_1m();
     /* Suppress stock 0xd4a2 200 ms BLE connect buzz; Switch 2 sends 0x0a/02 sample 3. */
@@ -769,7 +774,7 @@ void s2_on_ble_connect(void) {
 /* Dual-sector S2BD v6 persistence lives in shared s2_cfg.c. */
 #ifdef S2_BOND_DIAGNOSTICS
 void s2_save_bond_diagnostics(void) {
-    s2_state_t *s = S2_STATE;
+    s2_proto_state_t *s = S2_STATE;
     if (s->report_seq < 192u || (s->bond_diagnostics & 0x80u)) return;
 
     /* Append one checkpoint per boot outside the 32-byte bond record. */
@@ -792,7 +797,7 @@ void s2_save_bond_diagnostics(void) {
 #endif
 
 static __attribute__((noinline)) void s2_load_identity(unsigned wired) {
-    s2_state_t *s = S2_STATE;
+    s2_proto_state_t *s = S2_STATE;
     uint8_t rec[S2_BOND_RECORD_SIZE];
     int found = s2_bond_latest(rec) != 0u;
     if (!wired && !found) return;
@@ -811,9 +816,9 @@ static __attribute__((noinline)) void s2_load_identity(unsigned wired) {
     if ((b.s2_bond_mask & (uint8_t)(1u << slot)) == 0u) return;
     unsigned off = s2_slot_bond_off(slot);
     typedef char bond_fields_adjacent[
-        offsetof(s2_state_t, host_addr) == offsetof(s2_state_t, ltk) + 16u ? 1 : -1];
+        offsetof(s2_proto_state_t, host_addr) == offsetof(s2_proto_state_t, ltk) + 16u ? 1 : -1];
     (void)sizeof(bond_fields_adjacent);
-    record_copy((uint8_t *)s + offsetof(s2_state_t, ltk), rec + off, 22u);
+    record_copy((uint8_t *)s + offsetof(s2_proto_state_t, ltk), rec + off, 22u);
     s->have_ltk = S2_BOND_VALID;
 }
 
@@ -821,15 +826,15 @@ void s2_bond_load(void) {
     s2_load_identity(0u);
 }
 
-static int s2_bond_same(const uint8_t *rec, const s2_bt_boot_t *b, const s2_state_t *s) {
+static int s2_bond_same(const uint8_t *rec, const s2_bt_boot_t *b, const s2_proto_state_t *s) {
     if ((b->s2_bond_mask & (uint8_t)(1u << b->slot)) == 0u) return 0;
     unsigned off = s2_slot_bond_off(b->slot);
-    const uint8_t *bond = (const uint8_t *)s + offsetof(s2_state_t, ltk);
+    const uint8_t *bond = (const uint8_t *)s + offsetof(s2_proto_state_t, ltk);
     return record_equal(rec + off, bond, 22u);
 }
 
 static void s2_bond_save(void) {
-    s2_state_t *s = S2_STATE;
+    s2_proto_state_t *s = S2_STATE;
     uint8_t cur[S2_BOND_RECORD_SIZE];
     uint32_t latest = s2_bond_latest(cur);
     s2_bt_boot_t b;
@@ -845,7 +850,7 @@ static void s2_bond_save(void) {
     uint8_t rec[S2_BOND_RECORD_SIZE];
     s2_prepare_record(rec, latest, cur, b.s2_bond_mask);
     unsigned off = s2_slot_bond_off(b.slot);
-    record_copy(rec + off, (const uint8_t *)s + offsetof(s2_state_t, ltk), 22u);
+    record_copy(rec + off, (const uint8_t *)s + offsetof(s2_proto_state_t, ltk), 22u);
     b.s2_bond_mask |= (uint8_t)(1u << b.slot);
 
 #ifdef S2_BOND_DIAGNOSTICS
@@ -860,7 +865,7 @@ static void s2_bond_save(void) {
 
 /* Once registration is complete and the reply has been queued, attempt the save once. */
 static __attribute__((noinline)) void s2_commit_ready_bond(void) {
-    s2_state_t *s = S2_STATE;
+    s2_proto_state_t *s = S2_STATE;
     if (!(s->have_ltk & S2_BOND_READY) || (s->flags & S2_FLAG_BOND_ATTEMPTED) ||
         !s->enabled_features || s->pending_rsp_valid) return;
 #ifdef S2_BOND_DIAGNOSTICS
@@ -875,7 +880,7 @@ static __attribute__((noinline)) void s2_commit_ready_bond(void) {
 #define S2_PAIR_WINDOW_TICKS ((60000000u * 16u + 65535u) / 65536u)
 
 static void s2_set_advertising(uint8_t pairing) {
-    s2_state_t *s = S2_STATE;
+    s2_proto_state_t *s = S2_STATE;
     uint8_t adv[31];
     uint8_t flag = (s->flags & S2_FLAG_WAKE_ACTIVE) ? S2_ADV_WAKE_FLAG : 0u;
     s2_build_adv_data(adv, pairing ? S2_ADV_FORCE_DISCOVERY : flag);
@@ -887,7 +892,7 @@ static void s2_set_advertising(uint8_t pairing) {
 }
 
 void s2_startup_advertising(uint16_t tick, uint8_t pairing) {
-    s2_state_t *s = S2_STATE;
+    s2_proto_state_t *s = S2_STATE;
     s->window_start_tick = tick;
     s->flags &= (uint8_t)~(S2_FLAG_WAKE_ACTIVE | S2_FLAG_PAIRING_OPEN);
     if (pairing) {
@@ -899,7 +904,7 @@ void s2_startup_advertising(uint16_t tick, uint8_t pairing) {
 }
 
 void s2_pairing_advertising(uint16_t tick) {
-    s2_state_t *s = S2_STATE;
+    s2_proto_state_t *s = S2_STATE;
     s->window_start_tick = tick;
     s->flags &= (uint8_t)~S2_FLAG_WAKE_ACTIVE;
     s->flags |= S2_FLAG_PAIRING_OPEN;
@@ -907,7 +912,7 @@ void s2_pairing_advertising(uint16_t tick) {
 }
 
 void s2_service_ble(uint16_t tick, uint8_t connected, uint8_t encrypted, uint8_t pairing) {
-    s2_state_t *s = S2_STATE;
+    s2_proto_state_t *s = S2_STATE;
 #ifdef S2_BOND_DIAGNOSTICS
     if (encrypted) s->bond_diagnostics |= 0x08u;
 #endif
@@ -929,7 +934,7 @@ void s2_service_ble(uint16_t tick, uint8_t connected, uint8_t encrypted, uint8_t
 }
 
 void s2_on_ble_disconnect(uint16_t tick, uint8_t pairing) {
-    s2_state_t *s = S2_STATE;
+    s2_proto_state_t *s = S2_STATE;
     if ((s->have_ltk & S2_BOND_READY) && (s->flags & S2_FLAG_BOND_ATTEMPTED) == 0u) {
         s->flags |= S2_FLAG_BOND_ATTEMPTED;
         s2_bond_save();
@@ -1045,7 +1050,7 @@ S2_EXT_CODE static void s2_turn(int32_t *q, const int32_t *rate, uint32_t ticks)
 
 /* A new IMU sample came in (main loop): add its rate to the rotation, for the time since the one before. */
 S2_EXT_CODE void s2_motion_sample(void) {
-    s2_state_t *s = S2_STATE;
+    s2_proto_state_t *s = S2_STATE;
     s2_offset_t *o = S2_OFFSET;
     int32_t v[6];
     s2_read_imu(v);
@@ -1062,7 +1067,7 @@ S2_EXT_CODE void s2_motion_sample(void) {
 }
 
 static void s2_pack_motion(uint8_t rep[63]) {
-    s2_state_t *s = S2_STATE;
+    s2_proto_state_t *s = S2_STATE;
     uint16_t tick16 = (uint16_t)(CALL_GET_TICK() >> 10); /* 15625 Hz (64 us/tick), wraps cleanly at 2^32 */
     int32_t v[6];
     s2_read_imu(v);
@@ -1174,7 +1179,7 @@ static inline __attribute__((always_inline)) void s2_put_u32(uint8_t *dst, uint3
 
 /* rep holds the Pro Controller 2 report's buttons and sticks; send them as the common report. */
 S2_EXT_CODE static int s2_send_common_report(uint8_t rep[63], uint8_t pct) {
-    s2_state_t *s = S2_STATE;
+    s2_proto_state_t *s = S2_STATE;
     uint8_t pro[9];
     record_copy(pro, &rep[2], 9u);
     record_zero(rep, 63u);
@@ -1231,7 +1236,7 @@ static void pack_stick_word(uint8_t *dst, uint32_t raw) {
 }
 
 int s2_send_input_report(void) {
-    s2_state_t *s = S2_STATE;
+    s2_proto_state_t *s = S2_STATE;
     /* H5: retry any queued command response before streaming input reports */
     if (s->pending_rsp_valid != 0u) {
         s2_flush_pending_response();
@@ -1334,7 +1339,7 @@ int s2_send_input_report(void) {
  * ========================================================================= */
 
 S2_EXT_CODE void s2_usb_begin(void) {
-    s2_state_t *s = S2_STATE;
+    s2_proto_state_t *s = S2_STATE;
     s2_usb_state_t *u = S2_USB;
 #ifdef S2_WIRED_IDENTITY
     if (stock_is_non_ble() || S2_STOCK_BT != 0u) {
@@ -1358,7 +1363,7 @@ S2_EXT_CODE void s2_usb_begin(void) {
 S2_EXT_CODE void s2_usb_poll(void) {
     s2_usb_state_t *u = S2_USB;
     if (!S2_USB_ON()) return;
-    s2_state_t *s = S2_STATE;
+    s2_proto_state_t *s = S2_STATE;
     if (s->pending_rsp_valid != 0u) s2_flush_pending_response();
 #ifdef S2_WIRED_IDENTITY
     if ((s->have_ltk & S2_BOND_READY) && !u->rem_len &&
@@ -1427,7 +1432,7 @@ extern const uint8_t wired_dinput_desc[145];
 #define s2_usb_report_desc wired_dinput_desc
 #endif
 
-#ifndef HOST_TEST
+#if !defined(HOST_TEST) && !defined(UNIFIED_MODE)
 extern const uint8_t *stock_usb_dev_desc(uint16_t *len);
 extern const uint8_t *stock_usb_cfg_desc(uint16_t *len);
 extern const uint8_t *stock_usb_hid_desc(uint16_t *len);
@@ -1454,5 +1459,5 @@ const uint8_t *wired_usb_desc_hook(uint16_t *len, uint32_t iface, uint32_t idx) 
     *len = kLen[idx];
     return kDesc[idx];
 }
-#endif /* !HOST_TEST */
+#endif /* !HOST_TEST && !UNIFIED_MODE */
 #endif /* !S2_BOND_DIAGNOSTICS */

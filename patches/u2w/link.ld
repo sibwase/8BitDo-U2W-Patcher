@@ -58,9 +58,11 @@ SECTIONS
         *(.cave.interval)
         *(.cave.phy_update)
         *(.cave.usbdesc)
-        *(.text .text.*)
+        *(EXCLUDE_FILE(*sw1_proto.o *s2_gatt.o *rf_combo.o) .text)
+        *(EXCLUDE_FILE(*sw1_proto.o *s2_gatt.o *rf_combo.o) .text.*)
         . = ALIGN(4);
-        *(.rodata .rodata.*)
+        *(EXCLUDE_FILE(*sw1_proto.o *s2_gatt.o *rf_combo.o) .rodata)
+        *(EXCLUDE_FILE(*sw1_proto.o *s2_gatt.o *rf_combo.o) .rodata.*)
         . = ALIGN(4);
         *(.cave.home_ring)
     }
@@ -188,8 +190,14 @@ SECTIONS
      * overflow code/rodata beyond the zero caves, carried as .cave_ext in the JSON patch. */
     .cave_ext 0x00028800 : {
         *(.cave.ext.text)
+        *sw1_proto.o(.text .text.*)
+        *s2_gatt.o(.text .text.*)
+        *rf_combo.o(.text .text.*)
         . = ALIGN(4);
         *(.cave.ext.rodata)
+        *sw1_proto.o(.rodata .rodata.*)
+        *s2_gatt.o(.rodata .rodata.*)
+        *rf_combo.o(.rodata .rodata.*)
         . = ALIGN(4);
         *(.cave.home_ring.ext)
     }

@@ -11,6 +11,11 @@
 #include <stdint.h>
 #include "s2_state.h"
 
+#ifdef UNIFIED_MODE
+#undef S2_STATE
+#define S2_STATE SW1_STATE
+#endif
+
 #ifdef HOST_TEST
 extern int      host_gatt_notify(uint16_t conn_h, uint16_t att_h, const uint8_t *p, int len);
 extern void     host_get_local_bdaddr(uint8_t out[6]);
@@ -117,7 +122,7 @@ static void sw1_pack_stick12(uint8_t dst[3], uint32_t raw) {
  *   out[11]:    vibrator report byte
  */
 static void sw1_fill_common_state(uint8_t out[SW1_BODY_LEN]) {
-    s2_state_t *s = S2_STATE;
+    sw1_state_t *s = S2_STATE;
     uint32_t btn, raw_btn, ls, rs;
     uint16_t trig;
     sw1_read_hw_inputs(&btn, &raw_btn, &ls, &rs, &trig);
@@ -294,7 +299,7 @@ static int sw1_send(uint8_t report_id, uint16_t att_h, const uint8_t *body) {
 }
 
 static int sw1_send_reply_now(const sw1_pending_rsp_t *r) {
-    s2_state_t *s = S2_STATE;
+    sw1_state_t *s = S2_STATE;
     if (!SW1_USB_ACTIVE() && (s->cccd_in21[0] & 0x01u) == 0u) {
         return -1;
     }
@@ -358,7 +363,7 @@ static int sw1_send_reply_now(const sw1_pending_rsp_t *r) {
 }
 
 void sw1_flush_pending_replies(void) {
-    s2_state_t *s = S2_STATE;
+    sw1_state_t *s = S2_STATE;
     while (s->q_count > 0u) {
         sw1_pending_rsp_t *r = &s->pending_q[s->q_head & SW1_PENDING_Q_MASK];
         if (sw1_send_reply_now(r) != 0) {
@@ -370,7 +375,7 @@ void sw1_flush_pending_replies(void) {
 }
 
 static void sw1_dispatch_reply(const sw1_pending_rsp_t *r) {
-    s2_state_t *s = S2_STATE;
+    sw1_state_t *s = S2_STATE;
     if (s->q_count > 0u) {
         sw1_flush_pending_replies();
     }
@@ -386,7 +391,7 @@ static void sw1_dispatch_reply(const sw1_pending_rsp_t *r) {
 }
 
 static void sw1_handle_subcmd(uint8_t subcmd, const uint8_t *args, uint16_t arg_len) {
-    s2_state_t *s = S2_STATE;
+    sw1_state_t *s = S2_STATE;
     sw1_pending_rsp_t rsp = { 0u, subcmd, 0u };
 
     if (subcmd == 0x03u && arg_len >= 1u) { /* Set input report mode */
@@ -478,7 +483,7 @@ static uint8_t sw1_dpad_hat(uint32_t btn) {
 }
 
 static int sw1_send_simple_report(void) {
-    s2_state_t *s = S2_STATE;
+    sw1_state_t *s = S2_STATE;
     if ((s->cccd_in3f[0] & 0x01u) == 0u) {
         return 0;
     }
@@ -540,7 +545,7 @@ static int sw1_send_simple_report(void) {
 }
 
 void sw1_notify_battery(void) {
-    s2_state_t *s = S2_STATE;
+    sw1_state_t *s = S2_STATE;
     uint8_t pct = sw1_read_bat_pct();
     s->bat_level = pct;
     if ((s->cccd_bat[0] & 0x01u) && pct != s->last_bat_pct) {
@@ -551,7 +556,7 @@ void sw1_notify_battery(void) {
 }
 
 int sw1_send_input_report(void) {
-    s2_state_t *s = S2_STATE;
+    sw1_state_t *s = S2_STATE;
     if (s->q_count > 0u) {
         sw1_flush_pending_replies();
     }
@@ -605,7 +610,7 @@ int sw1_send_input_report(void) {
  * BLE lifecycle hooks & L2CAP MTU clamp
  * ========================================================================= */
 
-static void sw1_reset_session_state(s2_state_t *s) {
+static void sw1_reset_session_state(sw1_state_t *s) {
 #ifndef HOST_TEST
     s2_phy_reset_1m();
 #endif
@@ -618,7 +623,7 @@ static void sw1_reset_session_state(s2_state_t *s) {
 }
 
 void sw1_on_ble_connect(void) {
-    s2_state_t *s = S2_STATE;
+    sw1_state_t *s = S2_STATE;
     sw1_reset_session_state(s);
     s->vib_enabled = 1u;
     s->proto_mode = 0x01u;
@@ -628,7 +633,7 @@ void sw1_on_ble_connect(void) {
 }
 
 void sw1_on_ble_disconnect(void) {
-    s2_state_t *s = S2_STATE;
+    sw1_state_t *s = S2_STATE;
     sw1_stop_rumble();
     for (unsigned i = 0; i < 10u; i++) {
         (&s->cccd_in30[0])[i] = 0u;
@@ -649,7 +654,7 @@ void sw1_on_ble_disconnect(void) {
 
 /* Called when the Hold-Y latch selects wired Switch mode, before enumeration. */
 void sw1_usb_begin(void) {
-    s2_state_t *s = S2_STATE;
+    sw1_state_t *s = S2_STATE;
 #ifdef HOST_TEST
     uint8_t *p = (uint8_t *)s;
     for (unsigned i = 0; i < S2_STATE_BYTES; i++) {
@@ -664,7 +669,11 @@ void sw1_usb_begin(void) {
         int found = s2_bond_latest(rec) != 0u;
         s2_bt_boot_t b;
         s2_rec_decode(rec, found, &b);
+#ifdef UNIFIED_MODE
+        uint8_t slot = (b.last_mode_slots >> 6) & 3u;
+#else
         uint8_t slot = b.last_mode_slots & 3u;
+#endif
         uint8_t *mac = (uint8_t *)0x008449e4u;
         stock_copy_bytes(mac, (const void *)0x00846d54u, 6u);
         s2_derive_slot_mac(mac, slot, found ? s2_rec_mac_gen(rec, slot) : 0u);
@@ -695,7 +704,7 @@ static int sw1_usb_send81(uint8_t cmd) {
 
 /* Called from the EP5 OUT hook with buf[0] = Report ID. */
 void sw1_usb_out(const uint8_t *buf, uint32_t len) {
-    s2_state_t *s = S2_STATE;
+    sw1_state_t *s = S2_STATE;
     if (len < 2u || len > 64u) {
         return;
     }
@@ -714,7 +723,7 @@ void sw1_usb_out(const uint8_t *buf, uint32_t len) {
 
 /* Called from the USB poll hook while wired Switch mode is latched. */
 void sw1_usb_poll(void) {
-    s2_state_t *s = S2_STATE;
+    sw1_state_t *s = S2_STATE;
     if (!SW1_USB_ACTIVE()) {
         return;
     }
@@ -777,15 +786,24 @@ const uint8_t sw1_usb_report_desc[203] = {
 
 #ifndef HOST_TEST
 /* "Nintendo Co., Ltd." and "Pro Controller" (UTF-16LE string descriptors 1 and 2). */
+#ifdef UNIFIED_MODE
+const uint8_t kSw1UsbMfr[38] = {
+#else
 static const uint8_t kSw1UsbMfr[38] = {
+#endif
     38, 0x03, 'N',0, 'i',0, 'n',0, 't',0, 'e',0, 'n',0, 'd',0, 'o',0, ' ',0,
     'C',0, 'o',0, '.',0, ',',0, ' ',0, 'L',0, 't',0, 'd',0, '.',0,
 };
+#ifdef UNIFIED_MODE
+const uint8_t kSw1UsbProduct[30] = {
+#else
 static const uint8_t kSw1UsbProduct[30] = {
+#endif
     30, 0x03, 'P',0, 'r',0, 'o',0, ' ',0, 'C',0, 'o',0, 'n',0, 't',0, 'r',0,
     'o',0, 'l',0, 'l',0, 'e',0, 'r',0,
 };
 
+#ifndef UNIFIED_MODE
 /* Stock GET_DESCRIPTOR getters: r0 = uint16_t *len_out, returns descriptor pointer. */
 extern const uint8_t *stock_usb_dev_desc(uint16_t *len);
 extern const uint8_t *stock_usb_cfg_desc(uint16_t *len);
@@ -835,6 +853,7 @@ const uint8_t *wired_usb_desc_hook(uint16_t *len, uint32_t iface, uint32_t idx) 
     *len = kSw1UsbDesc[idx].len;
     return kSw1UsbDesc[idx].desc;
 }
+#endif /* !UNIFIED_MODE */
 #endif /* !HOST_TEST */
 
 /* Dual-sector S2BD v6 persistence, slot resolution, and MAC derivation live in shared s2_cfg.c. */

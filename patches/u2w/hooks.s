@@ -59,7 +59,7 @@ scan_square_stub:
     tor     r0, r2
     tstorer r0, [sp, #68]
 
-#ifdef SW1_MODE
+#ifndef S2_BOND_DIAGNOSTICS
     /* Combined 2.4G stick + IMU packets (rf_combo.c) and peer UART freeze fix (peer_uart.c). */
     .section .hook_rf_ring_head, "ax"
     tjl     s2_rf_ring_head_hook
@@ -214,12 +214,12 @@ _hook_input_report:
     .section .hook_usb_dev_desc, "ax"
     tjl     wired_usb_dev_stub
 
-#ifdef SW1_MODE
+#if defined(SW1_MODE) || defined(UNIFIED_MODE)
     .section .hook_usb_str_mfr, "ax"
     tjl     wired_usb_mfr_stub
 #endif
 
-#ifdef SW1_MODE
+#if defined(SW1_MODE) || defined(UNIFIED_MODE)
     .section .hook_usb_str_product, "ax"
     tjl     wired_usb_product_stub
 #endif
@@ -240,13 +240,13 @@ wired_usb_cfg_stub:
 wired_usb_dev_stub:
     tmovs   r2, #1
     tj      wired_usb_desc_hook
-#ifdef SW1_MODE
+#if defined(SW1_MODE) || defined(UNIFIED_MODE)
     .global wired_usb_mfr_stub
 wired_usb_mfr_stub:
     tmovs   r2, #2
     tj      wired_usb_desc_hook
 #endif
-#ifdef SW1_MODE
+#if defined(SW1_MODE) || defined(UNIFIED_MODE)
     .global wired_usb_product_stub
 wired_usb_product_stub:
     tmovs   r2, #3
@@ -254,7 +254,7 @@ wired_usb_product_stub:
 #endif
     .global wired_usb_hid_stub
 wired_usb_hid_stub:
-#ifdef SW1_MODE
+#if defined(SW1_MODE) || defined(UNIFIED_MODE)
     tmovs   r2, #4
 #else
     tmovs   r2, #2
@@ -262,7 +262,7 @@ wired_usb_hid_stub:
     tj      wired_usb_desc_hook
     .global wired_usb_report_stub
 wired_usb_report_stub:
-#ifdef SW1_MODE
+#if defined(SW1_MODE) || defined(UNIFIED_MODE)
     tmovs   r2, #5
 #else
     tmovs   r2, #3
@@ -386,7 +386,13 @@ s2_phy_update_dispatch:
     tloadr  r3, .Lphy_stock_bt
     tloadrb r3, [r3, #0]
     tcmp    r3, #0
-    tjne    .Lstock_phy
+    tjeq    .Ldo_phy
+#ifdef UNIFIED_MODE
+    tcmp    r3, #9
+    tjcs    .Ldo_phy
+#endif
+    tj      .Lstock_phy
+.Ldo_phy:
     tmov    r0, r6
     tjl     s2_handle_phy_update
     tloadr  r3, .Lphy_rx_done

@@ -335,6 +335,12 @@ void s2_cfg_save_flags(uint8_t flags) {
     (void)s2_cfg_save_bt(&b, 0u);
 }
 
+#ifdef UNIFIED_MODE
+#define S2_MAX_FACE_MODE S2_SLOT_MODE_SW1
+#else
+#define S2_MAX_FACE_MODE S2_SLOT_MODE_ELITE
+#endif
+
 uint8_t s2_resolve_bt_boot(s2_bt_boot_t *b, uint8_t dpad, uint8_t face) {
     uint8_t slot = (uint8_t)((b->cfg & S2_CFG_BT_SLOT_MASK) >> S2_CFG_BT_SLOT_SHIFT);
     uint8_t slot_modes = b->slot_modes;
@@ -344,12 +350,12 @@ uint8_t s2_resolve_bt_boot(s2_bt_boot_t *b, uint8_t dpad, uint8_t face) {
     if (dpad < 4u) {
         slot = dpad;
         mode = s2_slot_mode_get(slot_modes, slot);
-        if (face <= S2_SLOT_MODE_ELITE && face != mode) {
+        if (face <= S2_MAX_FACE_MODE && face != mode) {
             mode = face;
             slot_modes = s2_slot_mode_set(slot_modes, slot, mode);
             mode_changed = 1u;
         }
-    } else if (face <= S2_SLOT_MODE_ELITE && mode != face) {
+    } else if (face <= S2_MAX_FACE_MODE && mode != face) {
         uint8_t pref = (uint8_t)((b->last_mode_slots >> (face * 2u)) & 3u);
         if (s2_slot_mode_get(slot_modes, pref) == face) {
             slot = pref;
@@ -370,7 +376,8 @@ uint8_t s2_resolve_bt_boot(s2_bt_boot_t *b, uint8_t dpad, uint8_t face) {
     }
 
     uint8_t bt_bits = mode == S2_SLOT_MODE_STOCK ? S2_CFG_BT_STOCK
-                    : (mode == S2_SLOT_MODE_ELITE ? S2_CFG_BT_ELITE : 0u);
+                    : (mode == S2_SLOT_MODE_ELITE ? S2_CFG_BT_ELITE
+                    : (mode == S2_SLOT_MODE_SW1   ? (S2_CFG_BT_STOCK | S2_CFG_BT_ELITE) : 0u));
     b->cfg = (uint8_t)((b->cfg & (uint8_t)~(S2_CFG_BT_STOCK | S2_CFG_BT_ELITE | S2_CFG_BT_SLOT_MASK))
                        | bt_bits
                        | (uint8_t)((slot << S2_CFG_BT_SLOT_SHIFT) & S2_CFG_BT_SLOT_MASK));

@@ -114,7 +114,7 @@ jobs:
           out_dir = root / "out"
           out_dir.mkdir(exist_ok=True)
 
-          for variant in ("switch1", "switch2"):
+          for variant in ("switch1", "switch2", "unified"):
               result["variants"][variant] = {}
               for choice, flags in CHOICES.items():
                   bdir = root / "build_ci" / variant / choice
@@ -122,7 +122,10 @@ jobs:
                   xbox_series = "series" in flags or "modern" in flags
                   xbox_modern = "modern" in flags
 
-                  defines = ["-DSW1_MODE"] if variant == "switch1" else []
+                  defines = (
+                      ["-DUNIFIED_MODE"] if variant == "unified"
+                      else (["-DSW1_MODE"] if variant == "switch1" else [])
+                  )
                   if xbox_modern:
                       defines.append("-DELITE_MODERN")
                   if xbox_series:
@@ -131,15 +134,19 @@ jobs:
                   sections = [s for s in u2w_boot.PATCH_SECTIONS if s[0] != ".hook_profile_leds"]
                   if variant == "switch1":
                       sections = [s for s in sections if s[0] not in wired_pro2_secs and s[0] != ".cave_tail"]
-                  else:
-                      sections = [s for s in sections if s[0] not in {".hook_usb_str_mfr", ".hook_usb_str_product"} | sw1_rf_secs]
+                  elif variant == "switch2":
+                      sections = [s for s in sections if s[0] not in {".hook_usb_str_mfr", ".hook_usb_str_product"}]
                   if not xbox_series:
                       sections = [s for s in sections if s[0] != ".elite_map_len"]
 
                   sources = (
-                      ("csa2.c", "s2_cfg.c", "sw1_gatt.c", "sw1_proto.c", "elite.c", "rf_combo.c", "peer_uart.c")
-                      if variant == "switch1"
-                      else ("csa2.c", "s2_cfg.c", "s2_gatt.c", "s2_proto.c", "elite.c")
+                      ("csa2.c", "s2_cfg.c", "s2_gatt.c", "s2_proto.c", "sw1_gatt.c", "sw1_proto.c", "elite.c", "rf_combo.c", "peer_uart.c")
+                      if variant == "unified"
+                      else (
+                          ("csa2.c", "s2_cfg.c", "sw1_gatt.c", "sw1_proto.c", "elite.c", "rf_combo.c", "peer_uart.c")
+                          if variant == "switch1"
+                          else ("csa2.c", "s2_cfg.c", "s2_gatt.c", "s2_proto.c", "elite.c", "rf_combo.c", "peer_uart.c")
+                      )
                   )
                   objs = []
                   for src in sources:
@@ -163,15 +170,15 @@ jobs:
                       objs.append(str(hr_o))
 
                   elf = bdir / "patch.elf"
-                  usb_reserve = 32 if variant == "switch2" else 12
+                  usb_reserve = 32 if variant != "switch1" else 12
                   hid_reserve = 220 if xbox_modern else (200 if xbox_series else 0)
                   ld_cmd = [
                       ld, "-N", "-T", str(patches / "link.ld"), "--no-check-sections",
                       "--defsym", f"wired_usb_ram_reserve={usb_reserve}",
-                      "--defsym", f"ble_event_ram_reserve={4 if variant == 'switch2' else 0}",
-                      "--defsym", f"rf_combo_ram_reserve={24 if variant == 'switch1' else 0}",
-                      "--defsym", f"peer_uart_ram_reserve={8 if variant == 'switch1' else 0}",
-                      "--defsym", f"s2_offset_ram_reserve={80 if variant == 'switch2' else 0}",
+                      "--defsym", "ble_event_ram_reserve=4",
+                      "--defsym", "rf_combo_ram_reserve=24",
+                      "--defsym", "peer_uart_ram_reserve=8",
+                      "--defsym", f"s2_offset_ram_reserve={80 if variant != 'switch1' else 0}",
                       "--defsym", f"elite_hidmap_reserve={hid_reserve}",
                   ]
                   for name, addr in bmod.STOCK_SYMS.items():

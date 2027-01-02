@@ -150,11 +150,15 @@ static const uint8_t sw1_report_map[] = {
     0xC0               /* End Collection */
 };
 
-/* Fixed RAM addresses inside S2_STATE (compile-time constant pointers for flash table) */
+/* Fixed RAM addresses inside SW1_STATE (compile-time constant pointers for flash table) */
 #ifdef HOST_TEST
-#define RAM_PTR(field) ((uint8_t *)&(g_s2_test_state.field))
+#ifdef UNIFIED_MODE
+#define RAM_PTR(field) ((uint8_t *)&(g_s2_test_state.sw1.field))
 #else
-#define RAM_PTR(field) ((uint8_t *)(0x00845f08u + __builtin_offsetof(s2_state_t, field)))
+#define RAM_PTR(field) ((uint8_t *)&(g_s2_test_state.field))
+#endif
+#else
+#define RAM_PTR(field) ((uint8_t *)(0x00845f08u + __builtin_offsetof(sw1_state_t, field)))
 #endif
 
 /* Zero-initialized backing store for GATT Report characteristic reads (GET_REPORT) */
