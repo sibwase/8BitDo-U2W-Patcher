@@ -48,6 +48,8 @@ jobs:
             HOME_RING_PWM_PERIOD,
             IMAGE_SIZE,
             METADATA_LEN,
+            STOCK_ADV_APPEAR_ADDR,
+            STOCK_GAP_APPEAR_ADDR,
             TAIL_SIZE,
             DONGLE_APP_START,
             DONGLE_CHECKSUM_ADDR,
@@ -150,9 +152,16 @@ jobs:
             distDocs[v] = doc;
           }
           // Smoke-test detectInstalledConfig against synthesized flash layouts from dist JSON.
+          const setStockAppear = (buf, mouse) => {
+            buf[STOCK_ADV_APPEAR_ADDR - APP_START] = mouse ? 0xc2 : 0xc4;
+            buf[STOCK_ADV_APPEAR_ADDR - APP_START + 1] = 0x03;
+            buf[STOCK_GAP_APPEAR_ADDR - APP_START] = mouse ? 0xc2 : 0x00;
+            buf[STOCK_GAP_APPEAR_ADDR - APP_START + 1] = mouse ? 0x03 : 0x00;
+          };
           const sw2Doc = distDocs.switch2;
           const fakeApp = new Uint8Array(IMAGE_SIZE + TAIL_SIZE);
           fakeApp.fill(0xff, IMAGE_SIZE);
+          setStockAppear(fakeApp, false);
           for (const sec of [...sw2Doc.sections, ...sw2Doc.options.xbox.choices["elite-legacy"].sections]) {
             const addr = Number(sec.flash_addr);
             const hex = sec.data_hex;
@@ -161,7 +170,7 @@ jobs:
             }
           }
           const det = detectInstalledConfig(fakeApp, distDocs, null);
-          if (det.kind !== "exact" || det.variant !== "switch2" || det.xbox !== "elite-legacy" || det.homeRingPct !== 100) {
+          if (det.kind !== "exact" || det.variant !== "switch2" || det.xbox !== "elite-legacy" || det.homeRingPct !== 100 || det.apple133hz !== false) {
             throw new Error(`detectInstalledConfig failed: ${JSON.stringify(det)}`);
           }
           // Smoke-test older-build fallback (flip 1 byte inside .cave_ext, verify variant/xbox/homeRing still detected).
@@ -175,6 +184,7 @@ jobs:
           const sw1Doc = distDocs.switch1;
           const fakeSw1 = new Uint8Array(IMAGE_SIZE + TAIL_SIZE);
           fakeSw1.fill(0xff, IMAGE_SIZE);
+          setStockAppear(fakeSw1, false);
           for (const sec of [...sw1Doc.sections, ...sw1Doc.options.xbox.choices["elite-legacy"].sections]) {
             const addr = Number(sec.flash_addr);
             const hex = sec.data_hex;
@@ -205,6 +215,7 @@ jobs:
           const uniDoc = distDocs.unified;
           const fakeUni = new Uint8Array(IMAGE_SIZE + TAIL_SIZE);
           fakeUni.fill(0xff, IMAGE_SIZE);
+          setStockAppear(fakeUni, false);
           for (const sec of [...uniDoc.sections, ...uniDoc.options.xbox.choices["elite-legacy"].sections]) {
             const addr = Number(sec.flash_addr);
             const hex = sec.data_hex;
@@ -221,6 +232,26 @@ jobs:
           const detOldUni = detectInstalledConfig(olderUni, distDocs, null);
           if (detOldUni.kind !== "older" || detOldUni.variant !== "unified" || detOldUni.xbox !== "elite-legacy" || detOldUni.homeRingPct !== 100) {
             throw new Error(`detectInstalledConfig unified older fallback failed: ${JSON.stringify(detOldUni)}`);
+          }
+          // Smoke-test apple133hz (0x03C2) detection on unified.
+          const uni133 = fakeUni.slice();
+          setStockAppear(uni133, true);
+          const flipAppear = (buf, start, len, sig, rel) => {
+            for (let i = 0; i <= len - sig.length; i++) {
+              if (sig.every((b, j) => buf[start + i + j] === b)) {
+                buf[start + i + rel] = 0xc2;
+                buf[start + i + rel + 1] = 0x03;
+                return;
+              }
+            }
+            throw new Error("appearance signature not found");
+          };
+          flipAppear(uni133, 0x0a040 - APP_START, 12224, [0x03, 0x19, 0xc4, 0x03], 2);
+          flipAppear(uni133, 0x0a040 - APP_START, 12224, [0xc4, 0x03, 0x00, 0x00, 0x11, 0x01, 0x00, 0x02], 0);
+          flipAppear(uni133, 0x1c75c - APP_START, 0x300, [0x03, 0x19, 0xc4, 0x03], 2);
+          const detUni133 = detectInstalledConfig(uni133, distDocs, null);
+          if (detUni133.kind !== "exact" || detUni133.variant !== "unified" || detUni133.apple133hz !== true) {
+            throw new Error(`detectInstalledConfig unified apple133hz failed: ${JSON.stringify(detUni133)}`);
           }
           const r = buildBootPacket(CMD_READ, { addr: 0x5000, length: 46 });
           if (r[13] !== 0x00 || r[14] !== 0x50) throw new Error("read addr");
