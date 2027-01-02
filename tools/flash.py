@@ -52,6 +52,7 @@ DIST_PATCHES = {
     "switch1": ROOT / "dist" / "u2w-v1.10-switch1.patch.json",
 }
 DEFAULT_VARIANT = "switch2"
+OLD_TAIL = 0x800  # tail size of tools up to v1.3.0
 DEFAULT_PATCH = DIST_PATCHES[DEFAULT_VARIANT]
 DEFAULT_BACKUP = ROOT / "backups" / "u2w-stock-v1.10.image.bin"
 
@@ -85,7 +86,7 @@ def main() -> int:
         "--tail",
         type=Path,
         help="with --image: optional .tail.bin (.cave_ext) written to the erased tail "
-        f"[{APP_END:#07x}, {ERASE_END:#07x}) in the last app sector",
+        f"[{APP_END:#07x}, {ERASE_END:#07x})",
     )
     ap.add_argument(
         "--restore",
@@ -194,10 +195,11 @@ def main() -> int:
         cur_app = app_and_tail[:IMAGE_SIZE]
         cur_tail = app_and_tail[IMAGE_SIZE:]
         cur_sha = sha256(cur_app)
-        if cur_tail != ERASED_SECTOR[: len(cur_tail)]:
-            # Stock v1.10 leaves the tail erased; only a previous .cave_ext custom flash fills it.
-            if cur_sha == STOCK_IMAGE_SHA256:
-                sys.exit(f"ABORT: non-erased bytes in tail [{APP_END:#07x}, {ERASE_END:#07x})")
+        if cur_tail != b"\xff" * TAIL_SIZE:
+            # Stock v1.10 leaves the tail erased; only a previous .cave_ext custom flash fills it. Tools up to v1.3.0
+            # restore only the last app sector, and leave what a newer flash put after it.
+            if cur_sha == STOCK_IMAGE_SHA256 and cur_tail[:OLD_TAIL] != ERASED_SECTOR[:OLD_TAIL]:
+                sys.exit(f"ABORT: non-erased bytes in tail [{APP_END:#07x}, {APP_END + OLD_TAIL:#07x})")
             print(f"device tail [{APP_END:#07x}, {ERASE_END:#07x}) holds .cave_ext data from an earlier custom flash")
 
         print(f"device app SHA-256: {cur_sha}")
@@ -295,7 +297,7 @@ def main() -> int:
         t0 = time.monotonic()
         for idx, addr in enumerate(planned, 1):
             exp = expected_sector_bytes(target, addr, tail)
-            prog_len = min(SECTOR_SIZE, len(flash_data) - (addr - APP_START))
+            prog_len = max(0, min(SECTOR_SIZE, len(flash_data) - (addr - APP_START)))
             print(
                 f"[{idx:2d}/{len(planned)}] sector {addr:#07x}: erasing...",
                 end="",
@@ -321,7 +323,7 @@ def main() -> int:
         )
         if post_app_tail[:IMAGE_SIZE] != target:
             sys.exit("ABORT: final app readback does not match target image!")
-        if post_app_tail[IMAGE_SIZE:] != (tail + ERASED_SECTOR)[:TAIL_SIZE]:
+        if post_app_tail[IMAGE_SIZE:] != tail.ljust(TAIL_SIZE, b"\xff"):
             sys.exit("ABORT: final tail readback does not match expected .cave_ext / 0xff tail!")
 
         elapsed = time.monotonic() - t0

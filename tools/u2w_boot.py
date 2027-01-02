@@ -48,8 +48,10 @@ APP_START = 0x5000
 IMAGE_SIZE = 0x23800
 APP_END = APP_START + IMAGE_SIZE
 SECTOR_SIZE = 0x1000
-ERASE_END = (APP_END + SECTOR_SIZE - 1) & -SECTOR_SIZE
-TAIL_SIZE = ERASE_END - APP_END  # erased in stock; optional .cave_ext code/data in last app sector
+# Flash after the app, up to our pairing records (0x2b000/0x2c000): erased in stock and not used by stock code.
+# Holds the optional .cave_ext code/data.
+ERASE_END = 0x2B000
+TAIL_SIZE = ERASE_END - APP_END
 METADATA_START = 0x31000
 METADATA_LEN = 0x34
 PENDING_UPDATE_MAGIC = 0xAEB14D6C
@@ -76,7 +78,6 @@ PATCH_SECTIONS: list[tuple[str, int, int]] = [
     (".hook_rf_stick_send", 0x05372, 4),
     (".hook_rf_ack", 0x05CAE, 4),
     (".hook_rf_imu_tx", 0x0E4D6, 4),
-    (".hook_rf_imu_poll", 0x0E58C, 4),
     (".hook_rf_scan", 0x05794, 4),
     (".hook_peer_uart_init", 0x0D8EE, 4),
     (".hook_peer_uart_wd", 0x067E0, 4),
@@ -110,7 +111,7 @@ PATCH_SECTIONS: list[tuple[str, int, int]] = [
     (".hook_batt_refresh", 0x0E1D0, 4),
     (".dinput_square", 0x0E2D8, 42),
     (".hook_elite_notify", 0x0E460, 4),
-    (".imu_poll_interval", 0x0E5BC, 4),
+    (".imu_poll", 0x0E528, 168),
     (".hook_home_ring_blink_off", 0x0F54A, 12),
     (".hook_home_ring_blink_on", 0x0F566, 16),
     (".hook_home_ring_solid_off", 0x0F5CA, 4),
@@ -145,6 +146,11 @@ PATCH_SECTIONS: list[tuple[str, int, int]] = [
 PATCH_SECTION_MAP: dict[str, tuple[int, int]] = {
     name: (addr, max_len) for name, addr, max_len in PATCH_SECTIONS
 }
+# Sections of older patches, now part of .imu_poll.
+PATCH_SECTION_MAP.update({
+    ".hook_rf_imu_poll": (0x0E58C, 4),
+    ".imu_poll_interval": (0x0E5BC, 4),
+})
 
 
 def sha256(data: bytes) -> str:
@@ -428,7 +434,7 @@ def apply_patch_file(
     """Apply a redistribution-safe u2w-telink-patch-v1 JSON file onto stock v1.10.
 
     Returns (patched_app, tail) where tail is the optional .cave_ext payload
-    (<= TAIL_SIZE bytes) written at APP_END..ERASE_END in the last app sector,
+    (<= TAIL_SIZE bytes) written at APP_END..ERASE_END,
     or b"" when the patch has no .cave_ext section.
 
     A patch may declare "options": {name: {"default": choice, "choices": {choice:
@@ -521,8 +527,7 @@ def expected_sector_bytes(image: bytes, addr: int, tail: bytes = b"") -> bytes:
     if off < 0 or addr % SECTOR_SIZE != 0:
         raise ValueError(f"sector address {addr:#x} is out of bounds or unaligned")
     data = image + tail
-    prog_len = min(SECTOR_SIZE, max(0, len(data) - off))
-    return data[off : off + prog_len] + ERASED_SECTOR[prog_len:]
+    return data[off : off + SECTOR_SIZE].ljust(SECTOR_SIZE, b"\xff")
 
 
 def build_boot_packet(
